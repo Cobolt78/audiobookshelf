@@ -231,6 +231,15 @@ module.exports = {
         mediaWhere[value] = {
           [Sequelize.Op.or]: [null, Sequelize.where(Sequelize.fn('json_array_length', Sequelize.col(value)), 0)]
         }
+      } else if (value === 'tags-one-or-fewer') {
+        mediaWhere.tags = {
+          [Sequelize.Op.or]: [
+            null,
+            Sequelize.where(Sequelize.fn('json_array_length', Sequelize.col('tags')), {
+              [Sequelize.Op.lte]: 1
+            })
+          ]
+        }
       } else if (value === 'authors') {
         mediaWhere['$authors.id$'] = null
       } else if (value === 'series') {

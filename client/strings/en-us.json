@@ -685,6 +685,7 @@
   "LabelSupportedFileTypes": "Supported File Types",
   "LabelTag": "Tag",
   "LabelTags": "Tags",
+  "LabelTagsOneOrFewer": "Tags (1 or Fewer)",
   "LabelTagsAccessibleToUser": "Tags Accessible to User",
   "LabelTagsNotAccessibleToUser": "Tags not Accessible to User",
   "LabelTasks": "Tasks Running",

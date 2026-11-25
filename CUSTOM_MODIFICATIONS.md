@@ -412,7 +412,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 | `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
 | `client/components/content/LibraryItemDetails.vue` | Audio bitrate display under Size on book details page |
-| `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, and Base64 label resolution |
+| `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
 | `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 | `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
 | `client/components/modals/libraries/ScheduleScan.vue` | Audible series scan automated schedule configuration |
@@ -457,7 +457,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/scanner/Scanner.js` | Quick match item update path with real-time series provider reconciliation hook |
 | `server/utils/queries/authorFilters.js` | Uncapped author search support when `limit=0` |
 | `server/utils/queries/libraryFilters.js` | Series upcoming home shelf feed, category/limit search forwarding, and dual Base64/plain-text decoder |
-| `server/utils/queries/libraryItemsBookFilters.js` | Series discovery filtering, category/limit book search, and removed single-item limit |
+| `server/utils/queries/libraryItemsBookFilters.js` | Series discovery filtering, category/limit book search, `tags-one-or-fewer` missing filter, and removed single-item limit |
 | `server/utils/queries/libraryItemsPodcastFilters.js` | Category/limit podcast search support |
 | `server/utils/queries/seriesFilters.js` | Series completion filters (Has Missing, Complete, Has Upcoming) and sorting |
 | `test/server/controllers/LibrarySearch.test.js` | Automated unit tests for LibraryController.search limit=0 and category filtering |
@@ -467,3 +467,4 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `test/server/models/SeriesProviderEntry.test.js` | Automated unit tests for SeriesProviderEntry model, migrations, and schema |
 | `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 | `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
+| `test/server/queries/BookTagFilter.test.js` | Automated unit test verifying `missing.tags-one-or-fewer` returns 0/1-tag books and excludes 2+ tags |

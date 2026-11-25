@@ -544,6 +544,10 @@ export default {
         {
           id: 'tags',
           name: this.$strings.LabelTags
+        },
+        {
+          id: 'tags-one-or-fewer',
+          name: this.$strings.LabelTagsOneOrFewer || 'Tags (1 or Fewer)'
         }
       ]
     },
