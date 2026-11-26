@@ -1,9 +1,9 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..c83b358c
+index 00000000..67731f47
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,475 @@
 +# Audiobookshelf Custom Modifications (`v2.38.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
@@ -321,22 +321,24 @@ index 00000000..c83b358c
 +
 +---
 +
-+## 11. Book Details Bitrate Display
++## 11. Book Details Audio Specs Display (Bitrate, Sample Rate & Audio Channels)
 +
 +### Summary
-+Displays the audio bitrate directly on the book details page under the file size.
++Displays the audio bitrate, sample rate, and audio channels directly on the book details page under the file size, and persists `sampleRate` on `AudioFile` records during scans.
 +
 +### Key Details
-+- Located in `client/components/content/LibraryItemDetails.vue` below the existing `Size` metadata row.
-+- Formats bitrates in standard `kbps` (e.g., `128 kbps`, `64 kbps`).
-+- **Multi-Track Support**: For multi-file audiobooks, evaluates all included tracks:
-+  - If tracks have uniform bitrates, displays the exact bitrate (`128 kbps`).
-+  - If tracks vary across files (or VBR), computes the duration-weighted average (`~128 kbps`) and provides an informative tooltip on hover with the track range and average (e.g. `Tracks vary: 64–128 kbps (avg: 96 kbps)`).
-+- **Fallback Calculation**: If audio files lack a direct probed `bitRate` tag in metadata, calculates the effective bitrate from `(media.size * 8) / media.duration`.
-+- **eBook / Podcast Awareness**: Automatically hides the row for eBooks or text-only media where audio tracks do not exist.
++- Located in `client/components/content/LibraryItemDetails.vue` below the existing `Size` metadata row in strict order: `Bitrate`, `Sample Rate`, `Audio Channels`.
++- **Bitrate**: Formats bitrates in standard `kbps` (e.g., `128 kbps`, `64 kbps`) with duration-weighted average (`~128 kbps`) and tooltip when tracks vary, plus `(media.size * 8) / media.duration` fallback.
++- **Sample Rate**: Persists `sampleRate` (in Hz from `ffprobe`) in `server/objects/files/AudioFile.js` (`setDataFromProbe`, `toJSON`, `construct`, `updateFromScan`) and formats as `kHz` (e.g., `44.1 kHz`, `22.05 kHz`, `48 kHz`) with range + tooltip if multi-track files differ.
++- **Audio Channels**: Formats `channels` / `channelLayout` cleanly (`Mono (1 ch)`, `Stereo (2 ch)`, or `<layout> (<n> ch)`) with mixed-track range + tooltip if tracks differ.
++- **eBook / Podcast Awareness**: Automatically hides all three rows for eBooks or text-only media and podcasts where audio book tracks do not apply.
 +
 +### Modified Files:
 +* `client/components/content/LibraryItemDetails.vue`
++* `client/strings/en-us.json`
++* `server/objects/files/AudioFile.js`
++* `server/models/Book.js`
++* `test/server/objects/AudioFile.test.js`
 +
 +---
 +
@@ -417,7 +419,7 @@ index 00000000..c83b358c
 +| `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
 +| `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 +| `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
-+| `client/components/content/LibraryItemDetails.vue` | Audio bitrate display under Size on book details page |
++| `client/components/content/LibraryItemDetails.vue` | Audio bitrate, sample rate, and audio channels display under Size on book details page |
 +| `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
 +| `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 +| `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
@@ -452,10 +454,12 @@ index 00000000..c83b358c
 +| `server/models/BandwidthItemStat.js` | Sequelize model and table definition for per-item/book bandwidth stats |
 +| `server/models/BandwidthStat.js` | Sequelize model and table definition for user bandwidth stats |
 +| `server/models/BandwidthTimeStat.js` | Sequelize model and table definition for rolling 48-hour 10-minute bandwidth stats |
++| `server/models/Book.js` | JSDoc `sampleRate` property on `AudioFileObject` |
 +| `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
 +| `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 +| `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 +| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
++| `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
 +| `server/providers/Audible.js` | Audible series catalog scraper, strict author/series validation, contributor parsing, hierarchy parser, and release categorization |
 +| `server/providers/iTunes.js` | iTunes audiobook series scraper, anti-false-positive author & series matching, ownership filtering, and rate pacing |
 +| `server/routers/ApiRouter.js` | Route definitions for `/stats/bandwidth` and series-provider endpoints |
@@ -470,6 +474,7 @@ index 00000000..c83b358c
 +| `test/server/controllers/SeriesProviderEndpoints.test.js` | Automated unit tests for series provider endpoints and completion filters |
 +| `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
 +| `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
++| `test/server/objects/AudioFile.test.js` | Automated unit tests verifying `AudioFile` `sampleRate` and channel metadata persistence |
 +| `test/server/models/SeriesProviderEntry.test.js` | Automated unit tests for SeriesProviderEntry model, migrations, and schema |
 +| `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 +| `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
@@ -1458,405 +1463,175 @@ index 34cea7e2..11e20bf5 100644
        return this.series?.books || []
      },
 diff --git a/client/components/content/LibraryItemDetails.vue b/client/components/content/LibraryItemDetails.vue
-index f746fd22..70648434 100644
+index f746fd22..ec2af200 100644
 --- a/client/components/content/LibraryItemDetails.vue
 +++ b/client/components/content/LibraryItemDetails.vue
-@@ -1,168 +1,227 @@
--<template>
--  <div>
--    <div v-if="narrators?.length" class="flex py-0.5 mt-4">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelNarrators }}</span>
--      </div>
--      <div class="max-w-[calc(100vw-10rem)] overflow-hidden text-ellipsis">
--        <template v-for="(narrator, index) in narrators">
--          <nuxt-link :key="narrator" :to="`/library/${libraryId}/bookshelf?filter=narrators.${$encode(narrator)}`" class="hover:underline">{{ narrator }}</nuxt-link
--          ><span :key="index" v-if="index < narrators.length - 1">,&nbsp;</span>
--        </template>
--      </div>
--    </div>
--    <div v-if="publishedYear" role="paragraph" class="flex py-0.5">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelPublishYear }}</span>
--      </div>
--      <div>
--        {{ publishedYear }}
--      </div>
--    </div>
--    <div v-if="publisher" role="paragraph" class="flex py-0.5">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelPublisher }}</span>
--      </div>
--      <div>
--        <nuxt-link :to="`/library/${libraryId}/bookshelf?filter=publishers.${$encode(publisher)}`" class="hover:underline">{{ publisher }}</nuxt-link>
--      </div>
--    </div>
--    <div v-if="podcastType" role="paragraph" class="flex py-0.5">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelPodcastType }}</span>
--      </div>
--      <div class="capitalize">
--        {{ podcastType }}
--      </div>
--    </div>
--    <div class="flex py-0.5" v-if="genres.length">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelGenres }}</span>
--      </div>
--      <div class="max-w-[calc(100vw-10rem)] overflow-hidden text-ellipsis">
--        <template v-for="(genre, index) in genres">
--          <nuxt-link :key="genre" :to="`/library/${libraryId}/bookshelf?filter=genres.${$encode(genre)}`" class="hover:underline">{{ genre }}</nuxt-link
--          ><span :key="index" v-if="index < genres.length - 1">,&nbsp;</span>
--        </template>
--      </div>
--    </div>
--    <div class="flex py-0.5" v-if="tags.length">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelTags }}</span>
--      </div>
--      <div class="max-w-[calc(100vw-10rem)] overflow-hidden text-ellipsis">
--        <template v-for="(tag, index) in tags">
--          <nuxt-link :key="tag" :to="`/library/${libraryId}/bookshelf?filter=tags.${$encode(tag)}`" class="hover:underline">{{ tag }}</nuxt-link
--          ><span :key="index" v-if="index < tags.length - 1">,&nbsp;</span>
--        </template>
--      </div>
--    </div>
--    <div v-if="language" class="flex py-0.5">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelLanguage }}</span>
--      </div>
--      <div>
--        <nuxt-link :to="`/library/${libraryId}/bookshelf?filter=languages.${$encode(language)}`" class="hover:underline">{{ language }}</nuxt-link>
--      </div>
--    </div>
--    <div v-if="tracks.length || (isPodcast && totalPodcastDuration)" role="paragraph" class="flex py-0.5">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelDuration }}</span>
--      </div>
--      <div>
--        {{ durationPretty }}
--      </div>
--    </div>
--    <div role="paragraph" class="flex py-0.5">
--      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
--        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSize }}</span>
--      </div>
--      <div>
--        {{ sizePretty }}
--      </div>
--    </div>
--  </div>
--</template>
--
--<script>
--export default {
--  props: {
--    libraryItem: {
--      type: Object,
--      default: () => {}
--    }
--  },
--  data() {
--    return {}
--  },
--  computed: {
--    libraryId() {
--      return this.libraryItem.libraryId
--    },
--    isPodcast() {
--      return this.libraryItem.mediaType === 'podcast'
--    },
--    media() {
--      return this.libraryItem.media || {}
--    },
--    tracks() {
--      return this.media.tracks || []
--    },
--    podcastEpisodes() {
--      return this.media.episodes || []
--    },
--    mediaMetadata() {
--      return this.media.metadata || {}
--    },
--    publishedYear() {
--      return this.mediaMetadata.publishedYear
--    },
--    genres() {
--      return this.mediaMetadata.genres || []
--    },
--    tags() {
--      return this.media.tags || []
--    },
--    podcastAuthor() {
--      return this.mediaMetadata.author || ''
--    },
--    authors() {
--      return this.mediaMetadata.authors || []
--    },
--    publisher() {
--      return this.mediaMetadata.publisher || ''
--    },
--    narrators() {
--      return this.mediaMetadata.narrators || []
--    },
--    language() {
--      return this.mediaMetadata.language || null
--    },
--    durationPretty() {
--      if (this.isPodcast) return this.$elapsedPrettyExtended(this.totalPodcastDuration)
--
--      if (!this.tracks.length && !this.audioFile) return 'N/A'
--      if (this.audioFile) return this.$elapsedPrettyExtended(this.duration)
--      return this.$elapsedPretty(this.duration)
--    },
--    duration() {
--      if (!this.tracks.length && !this.audioFile) return 0
--      return this.media.duration
--    },
--    totalPodcastDuration() {
--      if (!this.podcastEpisodes.length) return 0
--      let totalDuration = 0
--      this.podcastEpisodes.forEach((ep) => (totalDuration += ep.duration || 0))
--      return totalDuration
--    },
--    sizePretty() {
--      return this.$bytesPretty(this.media.size)
--    },
--    podcastType() {
--      return this.mediaMetadata.type
--    }
--  },
--  methods: {},
--  mounted() {}
--}
--</script>
-+<template>
-+  <div>
-+    <div v-if="narrators?.length" class="flex py-0.5 mt-4">
+@@ -81,6 +81,30 @@
+         {{ sizePretty }}
+       </div>
+     </div>
++    <div v-if="bitratePretty" role="paragraph" class="flex py-0.5">
 +      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelNarrators }}</span>
++        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelBitrate }}</span>
 +      </div>
-+      <div class="max-w-[calc(100vw-10rem)] overflow-hidden text-ellipsis">
-+        <template v-for="(narrator, index) in narrators">
-+          <nuxt-link :key="narrator" :to="`/library/${libraryId}/bookshelf?filter=narrators.${$encode(narrator)}`" class="hover:underline">{{ narrator }}</nuxt-link
-+          ><span :key="index" v-if="index < narrators.length - 1">,&nbsp;</span>
-+        </template>
++      <div :title="bitrateTooltip">
++        {{ bitratePretty }}
 +      </div>
 +    </div>
-+    <div v-if="publishedYear" role="paragraph" class="flex py-0.5">
++    <div v-if="sampleRatePretty" role="paragraph" class="flex py-0.5">
 +      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelPublishYear }}</span>
++        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSampleRate }}</span>
 +      </div>
-+      <div>
-+        {{ publishedYear }}
++      <div :title="sampleRateTooltip">
++        {{ sampleRatePretty }}
 +      </div>
 +    </div>
-+    <div v-if="publisher" role="paragraph" class="flex py-0.5">
++    <div v-if="channelsPretty" role="paragraph" class="flex py-0.5">
 +      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelPublisher }}</span>
++        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelBookAudioChannels }}</span>
 +      </div>
-+      <div>
-+        <nuxt-link :to="`/library/${libraryId}/bookshelf?filter=publishers.${$encode(publisher)}`" class="hover:underline">{{ publisher }}</nuxt-link>
++      <div :title="channelsTooltip">
++        {{ channelsPretty }}
 +      </div>
 +    </div>
-+    <div v-if="podcastType" role="paragraph" class="flex py-0.5">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelPodcastType }}</span>
-+      </div>
-+      <div class="capitalize">
-+        {{ podcastType }}
-+      </div>
-+    </div>
-+    <div class="flex py-0.5" v-if="genres.length">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelGenres }}</span>
-+      </div>
-+      <div class="max-w-[calc(100vw-10rem)] overflow-hidden text-ellipsis">
-+        <template v-for="(genre, index) in genres">
-+          <nuxt-link :key="genre" :to="`/library/${libraryId}/bookshelf?filter=genres.${$encode(genre)}`" class="hover:underline">{{ genre }}</nuxt-link
-+          ><span :key="index" v-if="index < genres.length - 1">,&nbsp;</span>
-+        </template>
-+      </div>
-+    </div>
-+    <div class="flex py-0.5" v-if="tags.length">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelTags }}</span>
-+      </div>
-+      <div class="max-w-[calc(100vw-10rem)] overflow-hidden text-ellipsis">
-+        <template v-for="(tag, index) in tags">
-+          <nuxt-link :key="tag" :to="`/library/${libraryId}/bookshelf?filter=tags.${$encode(tag)}`" class="hover:underline">{{ tag }}</nuxt-link
-+          ><span :key="index" v-if="index < tags.length - 1">,&nbsp;</span>
-+        </template>
-+      </div>
-+    </div>
-+    <div v-if="language" class="flex py-0.5">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelLanguage }}</span>
-+      </div>
-+      <div>
-+        <nuxt-link :to="`/library/${libraryId}/bookshelf?filter=languages.${$encode(language)}`" class="hover:underline">{{ language }}</nuxt-link>
-+      </div>
-+    </div>
-+    <div v-if="tracks.length || (isPodcast && totalPodcastDuration)" role="paragraph" class="flex py-0.5">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelDuration }}</span>
-+      </div>
-+      <div>
-+        {{ durationPretty }}
-+      </div>
-+    </div>
-+    <div role="paragraph" class="flex py-0.5">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSize }}</span>
-+      </div>
-+      <div>
-+        {{ sizePretty }}
-+      </div>
-+    </div>
-+    <div v-if="bitratePretty" role="paragraph" class="flex py-0.5">
-+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelBitrate }}</span>
-+      </div>
-+      <div :title="bitrateTooltip">
-+        {{ bitratePretty }}
-+      </div>
-+    </div>
-+  </div>
-+</template>
+   </div>
+ </template>
+ 
+@@ -160,6 +184,134 @@ export default {
+     },
+     podcastType() {
+       return this.mediaMetadata.type
++    },
++    audioSourceTracks() {
++      if (this.isPodcast) return []
++      return this.tracks.length ? this.tracks : (this.media.audioFiles?.length ? this.media.audioFiles : [])
++    },
++    bitrateData() {
++      if (!this.audioSourceTracks.length) return null
 +
-+<script>
-+export default {
-+  props: {
-+    libraryItem: {
-+      type: Object,
-+      default: () => {}
-+    }
-+  },
-+  data() {
-+    return {}
-+  },
-+  computed: {
-+    libraryId() {
-+      return this.libraryItem.libraryId
-+    },
-+    isPodcast() {
-+      return this.libraryItem.mediaType === 'podcast'
-+    },
-+    media() {
-+      return this.libraryItem.media || {}
-+    },
-+    tracks() {
-+      return this.media.tracks || []
-+    },
-+    podcastEpisodes() {
-+      return this.media.episodes || []
-+    },
-+    mediaMetadata() {
-+      return this.media.metadata || {}
-+    },
-+    publishedYear() {
-+      return this.mediaMetadata.publishedYear
-+    },
-+    genres() {
-+      return this.mediaMetadata.genres || []
-+    },
-+    tags() {
-+      return this.media.tags || []
-+    },
-+    podcastAuthor() {
-+      return this.mediaMetadata.author || ''
-+    },
-+    authors() {
-+      return this.mediaMetadata.authors || []
-+    },
-+    publisher() {
-+      return this.mediaMetadata.publisher || ''
-+    },
-+    narrators() {
-+      return this.mediaMetadata.narrators || []
-+    },
-+    language() {
-+      return this.mediaMetadata.language || null
-+    },
-+    durationPretty() {
-+      if (this.isPodcast) return this.$elapsedPrettyExtended(this.totalPodcastDuration)
-+
-+      if (!this.tracks.length && !this.audioFile) return 'N/A'
-+      if (this.audioFile) return this.$elapsedPrettyExtended(this.duration)
-+      return this.$elapsedPretty(this.duration)
-+    },
-+    duration() {
-+      if (!this.tracks.length && !this.audioFile) return 0
-+      return this.media.duration
-+    },
-+    totalPodcastDuration() {
-+      if (!this.podcastEpisodes.length) return 0
++      const bitrates = []
++      let totalBits = 0
 +      let totalDuration = 0
-+      this.podcastEpisodes.forEach((ep) => (totalDuration += ep.duration || 0))
-+      return totalDuration
++
++      for (const t of this.audioSourceTracks) {
++        const br = t.bitRate || t.audioFile?.bitRate
++        const dur = t.duration || 0
++        if (br && typeof br === 'number' && br > 0) {
++          bitrates.push(br)
++          if (dur > 0) {
++            totalBits += br * dur
++            totalDuration += dur
++          }
++        }
++      }
++
++      if (bitrates.length) {
++        const minKbps = Math.round(Math.min(...bitrates) / 1000)
++        const maxKbps = Math.round(Math.max(...bitrates) / 1000)
++        const avgKbps = totalDuration > 0 ? Math.round(totalBits / totalDuration / 1000) : Math.round(bitrates.reduce((a, b) => a + b, 0) / bitrates.length / 1000)
++
++        const isUniform = Math.abs(maxKbps - minKbps) <= 2
++        return {
++          pretty: isUniform ? `${avgKbps} kbps` : `~${avgKbps} kbps`,
++          tooltip: isUniform ? null : `Tracks vary: ${minKbps}–${maxKbps} kbps (avg: ${avgKbps} kbps)`
++        }
++      }
++
++      if (this.duration && this.media.size) {
++        const calcKbps = Math.round((this.media.size * 8) / this.duration / 1000)
++        if (calcKbps > 0) {
++          return {
++            pretty: `${calcKbps} kbps`,
++            tooltip: null
++          }
++        }
++      }
++
++      return null
 +    },
-+    sizePretty() {
-+      return this.$bytesPretty(this.media.size)
++    bitratePretty() {
++      return this.bitrateData?.pretty || null
 +    },
-+    podcastType() {
-+      return this.mediaMetadata.type
-+    },
-+    bitrateData() {
-+      if (this.isPodcast) return null
-+      const sourceTracks = this.tracks.length ? this.tracks : (this.media.audioFiles?.length ? this.media.audioFiles : [])
-+      if (!sourceTracks.length) return null
-+
-+      const bitrates = []
-+      let totalBits = 0
-+      let totalDuration = 0
-+
-+      for (const t of sourceTracks) {
-+        const br = t.bitRate || t.audioFile?.bitRate
-+        const dur = t.duration || 0
-+        if (br && typeof br === "number" && br > 0) {
-+          bitrates.push(br)
-+          if (dur > 0) {
-+            totalBits += br * dur
-+            totalDuration += dur
-+          }
-+        }
-+      }
-+
-+      if (bitrates.length) {
-+        const minKbps = Math.round(Math.min(...bitrates) / 1000)
-+        const maxKbps = Math.round(Math.max(...bitrates) / 1000)
-+        const avgKbps = totalDuration > 0 ? Math.round(totalBits / totalDuration / 1000) : Math.round(bitrates.reduce((a, b) => a + b, 0) / bitrates.length / 1000)
-+
-+        const isUniform = Math.abs(maxKbps - minKbps) <= 2
-+        return {
-+          pretty: isUniform ? `${avgKbps} kbps` : `~${avgKbps} kbps`,
-+          tooltip: isUniform ? null : `Tracks vary: ${minKbps}–${maxKbps} kbps (avg: ${avgKbps} kbps)`
-+        }
-+      }
-+
-+      if (this.duration && this.media.size) {
-+        const calcKbps = Math.round((this.media.size * 8) / this.duration / 1000)
-+        if (calcKbps > 0) {
-+          return {
-+            pretty: `${calcKbps} kbps`,
-+            tooltip: null
-+          }
-+        }
-+      }
-+
-+      return null
-+    },
-+    bitratePretty() {
-+      return this.bitrateData?.pretty || null
-+    },
-+    bitrateTooltip() {
-+      return this.bitrateData?.tooltip || null
-+    }
-+  },
-+  methods: {},
-+  mounted() {}
-+}
-+</script>
++    bitrateTooltip() {
++      return this.bitrateData?.tooltip || null
++    },
++    sampleRateData() {
++      if (!this.audioSourceTracks.length) return null
++
++      const rateSet = new Set()
++      for (const t of this.audioSourceTracks) {
++        const sr = Number(t.sampleRate || t.audioFile?.sampleRate)
++        if (sr > 0) rateSet.add(sr)
++      }
++      if (!rateSet.size) return null
++
++      const formatKhz = (hz) => `${Number((hz / 1000).toFixed(2))} kHz`
++      const rates = Array.from(rateSet).sort((a, b) => a - b)
++      if (rates.length === 1) {
++        return { pretty: formatKhz(rates[0]), tooltip: null }
++      }
++
++      const minKhz = Number((rates[0] / 1000).toFixed(2))
++      const maxKhz = Number((rates[rates.length - 1] / 1000).toFixed(2))
++      return {
++        pretty: `${minKhz}–${maxKhz} kHz`,
++        tooltip: `Tracks vary: ${rates.map(formatKhz).join(', ')}`
++      }
++    },
++    sampleRatePretty() {
++      return this.sampleRateData?.pretty || null
++    },
++    sampleRateTooltip() {
++      return this.sampleRateData?.tooltip || null
++    },
++    channelsData() {
++      if (!this.audioSourceTracks.length) return null
++
++      const labels = []
++      const labelSet = new Set()
++      const chCounts = []
++
++      for (const t of this.audioSourceTracks) {
++        const rawCh = t.channels ?? t.audioFile?.channels
++        const ch = typeof rawCh === 'number' && rawCh > 0 ? rawCh : null
++        const rawLayout = t.channelLayout || t.audioFile?.channelLayout
++        const layout = typeof rawLayout === 'string' && rawLayout.trim() ? rawLayout.trim() : null
++        if (!ch && !layout) continue
++
++        if (ch) chCounts.push(ch)
++        let label
++        if (ch === 1) label = 'Mono (1 ch)'
++        else if (ch === 2) label = 'Stereo (2 ch)'
++        else if (ch) label = layout ? `${layout} (${ch} ch)` : `${ch} ch`
++        else label = layout.charAt(0).toUpperCase() + layout.slice(1)
++
++        if (!labelSet.has(label)) {
++          labelSet.add(label)
++          labels.push(label)
++        }
++      }
++      if (!labels.length) return null
++
++      if (labels.length === 1) {
++        return { pretty: labels[0], tooltip: null }
++      }
++
++      const minCh = chCounts.length ? Math.min(...chCounts) : null
++      const maxCh = chCounts.length ? Math.max(...chCounts) : null
++      const rangeStr = minCh && maxCh && minCh !== maxCh ? ` (${minCh}–${maxCh} ch)` : ''
++      return {
++        pretty: `Mixed${rangeStr}`,
++        tooltip: `Tracks vary: ${labels.join(', ')}`
++      }
++    },
++    channelsPretty() {
++      return this.channelsData?.pretty || null
++    },
++    channelsTooltip() {
++      return this.channelsData?.tooltip || null
+     }
+   },
+   methods: {},
 diff --git a/client/components/controls/LibraryFilterSelect.vue b/client/components/controls/LibraryFilterSelect.vue
 index 4834a1a2..efa468a5 100644
 --- a/client/components/controls/LibraryFilterSelect.vue
@@ -4578,7 +4353,7 @@ index 7b416196..cb69666b 100644
    resetSelectedMediaItems(state) {
      state.selectedMediaItems = []
 diff --git a/client/strings/en-us.json b/client/strings/en-us.json
-index d9d6325e..adc9e3a6 100644
+index d9d6325e..b7f9caf1 100644
 --- a/client/strings/en-us.json
 +++ b/client/strings/en-us.json
 @@ -9,6 +9,9 @@
@@ -4632,15 +4407,17 @@ index d9d6325e..adc9e3a6 100644
    "ButtonYes": "Yes",
    "ErrorUploadFetchMetadataAPI": "Error fetching metadata",
    "ErrorUploadFetchMetadataNoResults": "Could not fetch metadata - try updating title and/or author",
-@@ -276,6 +285,7 @@
+@@ -275,7 +284,9 @@
+   "LabelBackupsNumberToKeepHelp": "Only 1 backup will be removed at a time so if you already have more backups than this you should manually remove them.",
    "LabelBitrate": "Bitrate",
    "LabelBonus": "Bonus",
++  "LabelBookAudioChannels": "Audio Channels",
    "LabelBooks": "Books",
 +  "LabelBooksOwned": "Books Owned",
    "LabelButtonText": "Button Text",
    "LabelByAuthor": "by {0}",
    "LabelChangePassword": "Change Password",
-@@ -428,6 +438,7 @@
+@@ -428,6 +439,7 @@
    "LabelLastBookUpdated": "Last Book Updated",
    "LabelLastProgressDate": "Last progress: {0}",
    "LabelLastSeen": "Last Seen",
@@ -4648,7 +4425,7 @@ index d9d6325e..adc9e3a6 100644
    "LabelLastTime": "Last Time",
    "LabelLastUpdate": "Last Update",
    "LabelLayout": "Layout",
-@@ -466,6 +477,14 @@
+@@ -466,6 +478,14 @@
    "LabelMinute": "Minute",
    "LabelMinutes": "Minutes",
    "LabelMissing": "Missing",
@@ -4663,7 +4440,15 @@ index d9d6325e..adc9e3a6 100644
    "LabelMissingEbook": "Has no ebook",
    "LabelMissingSupplementaryEbook": "Has no supplementary ebook",
    "LabelMobileRedirectURIs": "Allowed Mobile Redirect URIs",
-@@ -579,8 +598,13 @@
+@@ -565,6 +585,7 @@
+   "LabelRemoveMetadataFile": "Remove metadata files in library item folders",
+   "LabelRemoveMetadataFileHelp": "Remove all metadata.json and metadata.abs files in your {0} folders.",
+   "LabelRowsPerPage": "Rows per page",
++  "LabelSampleRate": "Sample Rate",
+   "LabelSearchTerm": "Search Term",
+   "LabelSearchTitle": "Search Title",
+   "LabelSearchTitleOrASIN": "Search Title or ASIN",
+@@ -579,8 +600,13 @@
    "LabelSequence": "Sequence",
    "LabelSerial": "Serial",
    "LabelSeries": "Series",
@@ -4677,7 +4462,7 @@ index d9d6325e..adc9e3a6 100644
    "LabelServerLogLevel": "Server Log Level",
    "LabelServerYearReview": "Server Year in Review ({0})",
    "LabelSetEbookAsPrimary": "Set as primary",
-@@ -661,6 +685,7 @@
+@@ -661,6 +687,7 @@
    "LabelSupportedFileTypes": "Supported File Types",
    "LabelTag": "Tag",
    "LabelTags": "Tags",
@@ -4685,7 +4470,7 @@ index d9d6325e..adc9e3a6 100644
    "LabelTagsAccessibleToUser": "Tags Accessible to User",
    "LabelTagsNotAccessibleToUser": "Tags not Accessible to User",
    "LabelTasks": "Tasks Running",
-@@ -701,6 +726,8 @@
+@@ -701,6 +728,8 @@
    "LabelTrailer": "Trailer",
    "LabelType": "Type",
    "LabelUnabridged": "Unabridged",
@@ -4694,7 +4479,7 @@ index d9d6325e..adc9e3a6 100644
    "LabelUndo": "Undo",
    "LabelUnknown": "Unknown",
    "LabelUnknownPublishDate": "Unknown publish date",
-@@ -838,7 +865,23 @@
+@@ -838,7 +867,23 @@
    "MessageMarkAllEpisodesNotFinished": "Mark all episodes not finished",
    "MessageMarkAsFinished": "Mark as Finished",
    "MessageMarkAsNotFinished": "Mark as Not Finished",
@@ -4718,7 +4503,7 @@ index d9d6325e..adc9e3a6 100644
    "MessageNoAudioTracks": "No audio tracks",
    "MessageNoAuthors": "No Authors",
    "MessageNoBackups": "No Backups",
-@@ -1058,6 +1101,10 @@
+@@ -1058,6 +1103,10 @@
    "ToastInvalidUrl": "Invalid URL",
    "ToastInvalidUrls": "One or more URLs are invalid",
    "ToastItemCoverUpdateSuccess": "Item cover updated",
@@ -8292,6 +8077,18 @@ index 00000000..e28898fd
 +}
 +
 +module.exports = BandwidthTimeStat
+diff --git a/server/models/Book.js b/server/models/Book.js
+index 0446b3d9..5710686c 100644
+--- a/server/models/Book.js
++++ b/server/models/Book.js
+@@ -62,6 +62,7 @@ const SocketAuthority = require('../SocketAuthority')
+  * @property {string} timeBase
+  * @property {number} channels
+  * @property {string} channelLayout
++ * @property {number} sampleRate
+  * @property {ChapterObject[]} chapters
+  * @property {Object} metaTags
+  * @property {string} mimeType
 diff --git a/server/models/Library.js b/server/models/Library.js
 index 708880aa..bd57825d 100644
 --- a/server/models/Library.js
@@ -8647,6 +8444,42 @@ index 00000000..6e460580
 +}
 +
 +module.exports = SeriesProviderEntry
+diff --git a/server/objects/files/AudioFile.js b/server/objects/files/AudioFile.js
+index c0c425ba..bd098414 100644
+--- a/server/objects/files/AudioFile.js
++++ b/server/objects/files/AudioFile.js
+@@ -24,6 +24,7 @@ class AudioFile {
+     this.timeBase = null
+     this.channels = null
+     this.channelLayout = null
++    this.sampleRate = null
+     this.chapters = []
+     this.embeddedCoverArt = null
+ 
+@@ -62,6 +63,7 @@ class AudioFile {
+       timeBase: this.timeBase,
+       channels: this.channels,
+       channelLayout: this.channelLayout,
++      sampleRate: this.sampleRate,
+       chapters: this.chapters,
+       embeddedCoverArt: this.embeddedCoverArt,
+       metaTags: this.metaTags?.toJSON() || {},
+@@ -94,6 +96,7 @@ class AudioFile {
+     this.timeBase = data.timeBase
+     this.channels = data.channels
+     this.channelLayout = data.channelLayout
++    this.sampleRate = data.sampleRate || null
+     this.chapters = data.chapters
+     this.embeddedCoverArt = data.embeddedCoverArt || null
+ 
+@@ -130,6 +133,7 @@ class AudioFile {
+     this.timeBase = probeData.timeBase
+     this.channels = probeData.channels
+     this.channelLayout = probeData.channelLayout
++    this.sampleRate = probeData.sampleRate || null
+     this.chapters = probeData.chapters || []
+     this.metaTags = probeData.audioMetaTags
+     this.embeddedCoverArt = probeData.embeddedCoverArt
 diff --git a/server/objects/settings/ServerSettings.js b/server/objects/settings/ServerSettings.js
 index 0454161e..d6f90d2e 100644
 --- a/server/objects/settings/ServerSettings.js
@@ -13124,6 +12957,95 @@ index 14f71bbd..6902f795 100644
  
  describe('iTunes', () => {
    let itunes
+diff --git a/test/server/queries/BookTagFilter.test.js b/test/server/queries/BookTagFilter.test.js
+new file mode 100644
+index 00000000..904bad3d
+--- /dev/null
++++ b/test/server/queries/BookTagFilter.test.js
+@@ -0,0 +1,83 @@
++const { expect } = require('chai')
++const { Sequelize } = require('sequelize')
++
++const Database = require('../../../server/Database')
++const libraryItemsBookFilters = require('../../../server/utils/queries/libraryItemsBookFilters')
++
++describe('Book Missing Tags (1 or Fewer) Filter', () => {
++  let sequelize
++  let user
++  let library
++
++  beforeEach(async () => {
++    global.ServerSettings = {}
++    sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
++    sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
++    Database.sequelize = sequelize
++    await Database.buildModels()
++
++    user = await Database.userModel.create({
++      username: 'admin',
++      type: 'root',
++      isActive: true,
++      permissions: Database.userModel.getDefaultPermissionsForUserType('root')
++    })
++
++    library = await Database.libraryModel.create({
++      name: 'Audiobooks',
++      mediaType: 'book',
++      icon: 'audiobookshelf',
++      displayOrder: 1,
++      settings: {}
++    })
++
++    const specs = [
++      { title: 'Zero Tags Null', tags: null },
++      { title: 'Zero Tags Empty', tags: [] },
++      { title: 'One Tag Book', tags: ['Fantasy'] },
++      { title: 'Two Tags Book', tags: ['Fantasy', 'Magic'] }
++    ]
++
++    for (let i = 0; i < specs.length; i++) {
++      const book = await Database.bookModel.create({
++        title: specs[i].title,
++        tags: specs[i].tags,
++        audioFiles: [],
++        chapters: []
++      })
++      await Database.libraryItemModel.create({
++        ino: `ino-tag-${i}`,
++        path: `/books/tag-${i}`,
++        relPath: `tag-${i}`,
++        mediaType: 'book',
++        mediaId: book.id,
++        libraryId: library.id,
++        libraryFiles: []
++      })
++    }
++  })
++
++  afterEach(async () => {
++    if (sequelize) {
++      await sequelize.close()
++    }
++  })
++
++  it('returns books with 0 or 1 tags and excludes books with 2+ tags', async () => {
++    const result = await libraryItemsBookFilters.getFilteredLibraryItems(
++      library.id,
++      user,
++      'missing',
++      'tags-one-or-fewer',
++      null,
++      false,
++      false,
++      [],
++      null,
++      null
++    )
++
++    const titles = result.libraryItems.map((li) => li.media.title).sort()
++    expect(titles).to.deep.equal(['One Tag Book', 'Zero Tags Empty', 'Zero Tags Null'])
++  })
++})
 diff --git a/test/server/scanner/SelectiveMatch.test.js b/test/server/scanner/SelectiveMatch.test.js
 new file mode 100644
 index 00000000..513ec7b4

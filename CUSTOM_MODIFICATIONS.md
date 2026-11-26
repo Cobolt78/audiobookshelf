@@ -315,22 +315,24 @@ Displays the total number of books in each playlist at a glance on the playlist 
 
 ---
 
-## 11. Book Details Bitrate Display
+## 11. Book Details Audio Specs Display (Bitrate, Sample Rate & Audio Channels)
 
 ### Summary
-Displays the audio bitrate directly on the book details page under the file size.
+Displays the audio bitrate, sample rate, and audio channels directly on the book details page under the file size, and persists `sampleRate` on `AudioFile` records during scans.
 
 ### Key Details
-- Located in `client/components/content/LibraryItemDetails.vue` below the existing `Size` metadata row.
-- Formats bitrates in standard `kbps` (e.g., `128 kbps`, `64 kbps`).
-- **Multi-Track Support**: For multi-file audiobooks, evaluates all included tracks:
-  - If tracks have uniform bitrates, displays the exact bitrate (`128 kbps`).
-  - If tracks vary across files (or VBR), computes the duration-weighted average (`~128 kbps`) and provides an informative tooltip on hover with the track range and average (e.g. `Tracks vary: 64–128 kbps (avg: 96 kbps)`).
-- **Fallback Calculation**: If audio files lack a direct probed `bitRate` tag in metadata, calculates the effective bitrate from `(media.size * 8) / media.duration`.
-- **eBook / Podcast Awareness**: Automatically hides the row for eBooks or text-only media where audio tracks do not exist.
+- Located in `client/components/content/LibraryItemDetails.vue` below the existing `Size` metadata row in strict order: `Bitrate`, `Sample Rate`, `Audio Channels`.
+- **Bitrate**: Formats bitrates in standard `kbps` (e.g., `128 kbps`, `64 kbps`) with duration-weighted average (`~128 kbps`) and tooltip when tracks vary, plus `(media.size * 8) / media.duration` fallback.
+- **Sample Rate**: Persists `sampleRate` (in Hz from `ffprobe`) in `server/objects/files/AudioFile.js` (`setDataFromProbe`, `toJSON`, `construct`, `updateFromScan`) and formats as `kHz` (e.g., `44.1 kHz`, `22.05 kHz`, `48 kHz`) with range + tooltip if multi-track files differ.
+- **Audio Channels**: Formats `channels` / `channelLayout` cleanly (`Mono (1 ch)`, `Stereo (2 ch)`, or `<layout> (<n> ch)`) with mixed-track range + tooltip if tracks differ.
+- **eBook / Podcast Awareness**: Automatically hides all three rows for eBooks or text-only media and podcasts where audio book tracks do not apply.
 
 ### Modified Files:
 * `client/components/content/LibraryItemDetails.vue`
+* `client/strings/en-us.json`
+* `server/objects/files/AudioFile.js`
+* `server/models/Book.js`
+* `test/server/objects/AudioFile.test.js`
 
 ---
 
@@ -411,7 +413,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
 | `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 | `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
-| `client/components/content/LibraryItemDetails.vue` | Audio bitrate display under Size on book details page |
+| `client/components/content/LibraryItemDetails.vue` | Audio bitrate, sample rate, and audio channels display under Size on book details page |
 | `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
 | `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 | `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
@@ -446,10 +448,12 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/models/BandwidthItemStat.js` | Sequelize model and table definition for per-item/book bandwidth stats |
 | `server/models/BandwidthStat.js` | Sequelize model and table definition for user bandwidth stats |
 | `server/models/BandwidthTimeStat.js` | Sequelize model and table definition for rolling 48-hour 10-minute bandwidth stats |
+| `server/models/Book.js` | JSDoc `sampleRate` property on `AudioFileObject` |
 | `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
 | `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 | `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 | `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
+| `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
 | `server/providers/Audible.js` | Audible series catalog scraper, strict author/series validation, contributor parsing, hierarchy parser, and release categorization |
 | `server/providers/iTunes.js` | iTunes audiobook series scraper, anti-false-positive author & series matching, ownership filtering, and rate pacing |
 | `server/routers/ApiRouter.js` | Route definitions for `/stats/bandwidth` and series-provider endpoints |
@@ -464,6 +468,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `test/server/controllers/SeriesProviderEndpoints.test.js` | Automated unit tests for series provider endpoints and completion filters |
 | `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
 | `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
+| `test/server/objects/AudioFile.test.js` | Automated unit tests verifying `AudioFile` `sampleRate` and channel metadata persistence |
 | `test/server/models/SeriesProviderEntry.test.js` | Automated unit tests for SeriesProviderEntry model, migrations, and schema |
 | `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 | `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |

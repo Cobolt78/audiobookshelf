@@ -81,14 +81,30 @@
         {{ sizePretty }}
       </div>
     </div>
-    <div v-if="bitratePretty" role="paragraph" class="flex py-0.5">
-      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
-        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelBitrate }}</span>
-      </div>
-      <div :title="bitrateTooltip">
-        {{ bitratePretty }}
-      </div>
-    </div>
+    <div v-if="bitratePretty" role="paragraph" class="flex py-0.5">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelBitrate }}</span>
+      </div>
+      <div :title="bitrateTooltip">
+        {{ bitratePretty }}
+      </div>
+    </div>
+    <div v-if="sampleRatePretty" role="paragraph" class="flex py-0.5">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSampleRate }}</span>
+      </div>
+      <div :title="sampleRateTooltip">
+        {{ sampleRatePretty }}
+      </div>
+    </div>
+    <div v-if="channelsPretty" role="paragraph" class="flex py-0.5">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelBookAudioChannels }}</span>
+      </div>
+      <div :title="channelsTooltip">
+        {{ channelsPretty }}
+      </div>
+    </div>
   </div>
 </template>
 
@@ -168,58 +184,135 @@ export default {
     },
     podcastType() {
       return this.mediaMetadata.type
-    },
-    bitrateData() {
-      if (this.isPodcast) return null
-      const sourceTracks = this.tracks.length ? this.tracks : (this.media.audioFiles?.length ? this.media.audioFiles : [])
-      if (!sourceTracks.length) return null
-
-      const bitrates = []
-      let totalBits = 0
-      let totalDuration = 0
-
-      for (const t of sourceTracks) {
-        const br = t.bitRate || t.audioFile?.bitRate
-        const dur = t.duration || 0
-        if (br && typeof br === "number" && br > 0) {
-          bitrates.push(br)
-          if (dur > 0) {
-            totalBits += br * dur
-            totalDuration += dur
-          }
-        }
-      }
-
-      if (bitrates.length) {
-        const minKbps = Math.round(Math.min(...bitrates) / 1000)
-        const maxKbps = Math.round(Math.max(...bitrates) / 1000)
-        const avgKbps = totalDuration > 0 ? Math.round(totalBits / totalDuration / 1000) : Math.round(bitrates.reduce((a, b) => a + b, 0) / bitrates.length / 1000)
-
-        const isUniform = Math.abs(maxKbps - minKbps) <= 2
-        return {
-          pretty: isUniform ? `${avgKbps} kbps` : `~${avgKbps} kbps`,
-          tooltip: isUniform ? null : `Tracks vary: ${minKbps}–${maxKbps} kbps (avg: ${avgKbps} kbps)`
-        }
-      }
-
-      if (this.duration && this.media.size) {
-        const calcKbps = Math.round((this.media.size * 8) / this.duration / 1000)
-        if (calcKbps > 0) {
-          return {
-            pretty: `${calcKbps} kbps`,
-            tooltip: null
-          }
-        }
-      }
-
-      return null
-    },
-    bitratePretty() {
-      return this.bitrateData?.pretty || null
-    },
-    bitrateTooltip() {
-      return this.bitrateData?.tooltip || null
-    }
+    },
+    audioSourceTracks() {
+      if (this.isPodcast) return []
+      return this.tracks.length ? this.tracks : (this.media.audioFiles?.length ? this.media.audioFiles : [])
+    },
+    bitrateData() {
+      if (!this.audioSourceTracks.length) return null
+
+      const bitrates = []
+      let totalBits = 0
+      let totalDuration = 0
+
+      for (const t of this.audioSourceTracks) {
+        const br = t.bitRate || t.audioFile?.bitRate
+        const dur = t.duration || 0
+        if (br && typeof br === 'number' && br > 0) {
+          bitrates.push(br)
+          if (dur > 0) {
+            totalBits += br * dur
+            totalDuration += dur
+          }
+        }
+      }
+
+      if (bitrates.length) {
+        const minKbps = Math.round(Math.min(...bitrates) / 1000)
+        const maxKbps = Math.round(Math.max(...bitrates) / 1000)
+        const avgKbps = totalDuration > 0 ? Math.round(totalBits / totalDuration / 1000) : Math.round(bitrates.reduce((a, b) => a + b, 0) / bitrates.length / 1000)
+
+        const isUniform = Math.abs(maxKbps - minKbps) <= 2
+        return {
+          pretty: isUniform ? `${avgKbps} kbps` : `~${avgKbps} kbps`,
+          tooltip: isUniform ? null : `Tracks vary: ${minKbps}–${maxKbps} kbps (avg: ${avgKbps} kbps)`
+        }
+      }
+
+      if (this.duration && this.media.size) {
+        const calcKbps = Math.round((this.media.size * 8) / this.duration / 1000)
+        if (calcKbps > 0) {
+          return {
+            pretty: `${calcKbps} kbps`,
+            tooltip: null
+          }
+        }
+      }
+
+      return null
+    },
+    bitratePretty() {
+      return this.bitrateData?.pretty || null
+    },
+    bitrateTooltip() {
+      return this.bitrateData?.tooltip || null
+    },
+    sampleRateData() {
+      if (!this.audioSourceTracks.length) return null
+
+      const rateSet = new Set()
+      for (const t of this.audioSourceTracks) {
+        const sr = Number(t.sampleRate || t.audioFile?.sampleRate)
+        if (sr > 0) rateSet.add(sr)
+      }
+      if (!rateSet.size) return null
+
+      const formatKhz = (hz) => `${Number((hz / 1000).toFixed(2))} kHz`
+      const rates = Array.from(rateSet).sort((a, b) => a - b)
+      if (rates.length === 1) {
+        return { pretty: formatKhz(rates[0]), tooltip: null }
+      }
+
+      const minKhz = Number((rates[0] / 1000).toFixed(2))
+      const maxKhz = Number((rates[rates.length - 1] / 1000).toFixed(2))
+      return {
+        pretty: `${minKhz}–${maxKhz} kHz`,
+        tooltip: `Tracks vary: ${rates.map(formatKhz).join(', ')}`
+      }
+    },
+    sampleRatePretty() {
+      return this.sampleRateData?.pretty || null
+    },
+    sampleRateTooltip() {
+      return this.sampleRateData?.tooltip || null
+    },
+    channelsData() {
+      if (!this.audioSourceTracks.length) return null
+
+      const labels = []
+      const labelSet = new Set()
+      const chCounts = []
+
+      for (const t of this.audioSourceTracks) {
+        const rawCh = t.channels ?? t.audioFile?.channels
+        const ch = typeof rawCh === 'number' && rawCh > 0 ? rawCh : null
+        const rawLayout = t.channelLayout || t.audioFile?.channelLayout
+        const layout = typeof rawLayout === 'string' && rawLayout.trim() ? rawLayout.trim() : null
+        if (!ch && !layout) continue
+
+        if (ch) chCounts.push(ch)
+        let label
+        if (ch === 1) label = 'Mono (1 ch)'
+        else if (ch === 2) label = 'Stereo (2 ch)'
+        else if (ch) label = layout ? `${layout} (${ch} ch)` : `${ch} ch`
+        else label = layout.charAt(0).toUpperCase() + layout.slice(1)
+
+        if (!labelSet.has(label)) {
+          labelSet.add(label)
+          labels.push(label)
+        }
+      }
+      if (!labels.length) return null
+
+      if (labels.length === 1) {
+        return { pretty: labels[0], tooltip: null }
+      }
+
+      const minCh = chCounts.length ? Math.min(...chCounts) : null
+      const maxCh = chCounts.length ? Math.max(...chCounts) : null
+      const rangeStr = minCh && maxCh && minCh !== maxCh ? ` (${minCh}–${maxCh} ch)` : ''
+      return {
+        pretty: `Mixed${rangeStr}`,
+        tooltip: `Tracks vary: ${labels.join(', ')}`
+      }
+    },
+    channelsPretty() {
+      return this.channelsData?.pretty || null
+    },
+    channelsTooltip() {
+      return this.channelsData?.tooltip || null
+    }
   },
   methods: {},
   mounted() {}
