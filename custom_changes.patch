@@ -1,9 +1,9 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..67731f47
+index 00000000..c211298c
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,476 @@
 +# Audiobookshelf Custom Modifications (`v2.38.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
@@ -321,13 +321,14 @@ index 00000000..67731f47
 +
 +---
 +
-+## 11. Book Details Audio Specs Display (Bitrate, Sample Rate & Audio Channels)
++## 11. Book Details Audio Specs Display (Format, Bitrate, Sample Rate & Audio Channels)
 +
 +### Summary
-+Displays the audio bitrate, sample rate, and audio channels directly on the book details page under the file size, and persists `sampleRate` on `AudioFile` records during scans.
++Displays the file format (e.g. `M4B`, `MP3`), audio bitrate, sample rate, and audio channels directly on the book details page around the file size, and persists `sampleRate` on `AudioFile` records during scans.
 +
 +### Key Details
-+- Located in `client/components/content/LibraryItemDetails.vue` below the existing `Size` metadata row in strict order: `Bitrate`, `Sample Rate`, `Audio Channels`.
++- Located in `client/components/content/LibraryItemDetails.vue` in strict order: `Duration`, `Format`, `Size`, `Bitrate`, `Sample Rate`, `Audio Channels`.
++- **Format**: Extracts the uppercase file format (`M4B`, `MP3`, `M4A`, etc., or eBook format fallback when no audio files exist), joining multiple distinct formats if tracks differ.
 +- **Bitrate**: Formats bitrates in standard `kbps` (e.g., `128 kbps`, `64 kbps`) with duration-weighted average (`~128 kbps`) and tooltip when tracks vary, plus `(media.size * 8) / media.duration` fallback.
 +- **Sample Rate**: Persists `sampleRate` (in Hz from `ffprobe`) in `server/objects/files/AudioFile.js` (`setDataFromProbe`, `toJSON`, `construct`, `updateFromScan`) and formats as `kHz` (e.g., `44.1 kHz`, `22.05 kHz`, `48 kHz`) with range + tooltip if multi-track files differ.
 +- **Audio Channels**: Formats `channels` / `channelLayout` cleanly (`Mono (1 ch)`, `Stereo (2 ch)`, or `<layout> (<n> ch)`) with mixed-track range + tooltip if tracks differ.
@@ -419,7 +420,7 @@ index 00000000..67731f47
 +| `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
 +| `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 +| `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
-+| `client/components/content/LibraryItemDetails.vue` | Audio bitrate, sample rate, and audio channels display under Size on book details page |
++| `client/components/content/LibraryItemDetails.vue` | File format, audio bitrate, sample rate, and audio channels display on book details page |
 +| `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
 +| `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 +| `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
@@ -1463,10 +1464,25 @@ index 34cea7e2..11e20bf5 100644
        return this.series?.books || []
      },
 diff --git a/client/components/content/LibraryItemDetails.vue b/client/components/content/LibraryItemDetails.vue
-index f746fd22..ec2af200 100644
+index f746fd22..4e22bee5 100644
 --- a/client/components/content/LibraryItemDetails.vue
 +++ b/client/components/content/LibraryItemDetails.vue
-@@ -81,6 +81,30 @@
+@@ -73,6 +73,14 @@
+         {{ durationPretty }}
+       </div>
+     </div>
++    <div v-if="formatPretty" role="paragraph" class="flex py-0.5">
++      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
++        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelFormat }}</span>
++      </div>
++      <div :title="formatTooltip">
++        {{ formatPretty }}
++      </div>
++    </div>
+     <div role="paragraph" class="flex py-0.5">
+       <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+         <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSize }}</span>
+@@ -81,6 +89,30 @@
          {{ sizePretty }}
        </div>
      </div>
@@ -1497,7 +1513,7 @@ index f746fd22..ec2af200 100644
    </div>
  </template>
  
-@@ -160,6 +184,134 @@ export default {
+@@ -160,6 +192,179 @@ export default {
      },
      podcastType() {
        return this.mediaMetadata.type
@@ -1505,6 +1521,51 @@ index f746fd22..ec2af200 100644
 +    audioSourceTracks() {
 +      if (this.isPodcast) return []
 +      return this.tracks.length ? this.tracks : (this.media.audioFiles?.length ? this.media.audioFiles : [])
++    },
++    formatData() {
++      if (this.isPodcast) return null
++
++      if (this.audioSourceTracks.length) {
++        const formats = []
++        const seen = new Set()
++        for (const t of this.audioSourceTracks) {
++          const meta = t.metadata || t.audioFile?.metadata || {}
++          let fmt = meta.ext ? String(meta.ext).replace(/^\./, '').trim().toUpperCase() : ''
++          if (!fmt && meta.filename && meta.filename.includes('.')) {
++            fmt = String(meta.filename).split('.').pop().trim().toUpperCase()
++          }
++          if (!fmt && t.codec) {
++            fmt = String(t.codec).trim().toUpperCase()
++          }
++          if (fmt && !seen.has(fmt)) {
++            seen.add(fmt)
++            formats.push(fmt)
++          }
++        }
++        if (!formats.length) return null
++        return {
++          pretty: formats.join(', '),
++          tooltip: formats.length > 1 ? `Tracks vary: ${formats.join(', ')}` : null
++        }
++      }
++
++      if (this.media.ebookFile) {
++        const eb = this.media.ebookFile.ebookFormat || this.media.ebookFile.metadata?.ext
++        if (eb) {
++          return {
++            pretty: String(eb).replace(/^\./, '').trim().toUpperCase(),
++            tooltip: null
++          }
++        }
++      }
++
++      return null
++    },
++    formatPretty() {
++      return this.formatData?.pretty || null
++    },
++    formatTooltip() {
++      return this.formatData?.tooltip || null
 +    },
 +    bitrateData() {
 +      if (!this.audioSourceTracks.length) return null
@@ -12421,6 +12482,83 @@ index 00000000..bfedd7e0
 +    expect(table.narrator).to.be.undefined
 +
 +    await testSeq.close()
++  })
++})
+diff --git a/test/server/objects/AudioFile.test.js b/test/server/objects/AudioFile.test.js
+new file mode 100644
+index 00000000..88703341
+--- /dev/null
++++ b/test/server/objects/AudioFile.test.js
+@@ -0,0 +1,71 @@
++const { expect } = require('chai')
++const AudioFile = require('../../../server/objects/files/AudioFile')
++const FileMetadata = require('../../../server/objects/metadata/FileMetadata')
++const AudioMetaTags = require('../../../server/objects/metadata/AudioMetaTags')
++
++describe('AudioFile sampleRate & channels persistence', () => {
++  it('captures sampleRate, channels, and channelLayout from probeData and preserves them in toJSON/construct', () => {
++    const af = new AudioFile()
++    const fileMeta = new FileMetadata({
++      filename: 'book.m4b',
++      ext: '.m4b',
++      path: '/books/book.m4b',
++      relPath: 'book.m4b',
++      size: 123456
++    })
++
++    af.setDataFromProbe(
++      { ino: 'ino-1', metadata: fileMeta },
++      {
++        format: 'QuickTime / MOV',
++        duration: 3600,
++        bitRate: 64000,
++        language: 'eng',
++        codec: 'aac',
++        timeBase: '1/44100',
++        channels: 2,
++        channelLayout: 'stereo',
++        sampleRate: 44100,
++        chapters: [],
++        audioMetaTags: new AudioMetaTags({}),
++        embeddedCoverArt: null
++      }
++    )
++
++    const json = af.toJSON()
++    expect(json.sampleRate).to.equal(44100)
++    expect(json.channels).to.equal(2)
++    expect(json.channelLayout).to.equal('stereo')
++
++    const reconstructed = new AudioFile(json)
++    expect(reconstructed.sampleRate).to.equal(44100)
++    expect(reconstructed.channels).to.equal(2)
++    expect(reconstructed.channelLayout).to.equal('stereo')
++  })
++
++  it('updates sampleRate when updateFromScan receives newly probed sampleRate', () => {
++    const existing = new AudioFile({
++      index: 1,
++      ino: 'ino-1',
++      metadata: { filename: 'book.m4b', ext: '.m4b', path: '/books/book.m4b', relPath: 'book.m4b' },
++      channels: 1,
++      channelLayout: 'mono',
++      sampleRate: null,
++      chapters: []
++    })
++
++    const rescanned = new AudioFile({
++      index: 1,
++      ino: 'ino-1',
++      metadata: { filename: 'book.m4b', ext: '.m4b', path: '/books/book.m4b', relPath: 'book.m4b' },
++      channels: 1,
++      channelLayout: 'mono',
++      sampleRate: 22050,
++      chapters: []
++    })
++
++    const updated = existing.updateFromScan(rescanned)
++    expect(updated).to.equal(true)
++    expect(existing.sampleRate).to.equal(22050)
 +  })
 +})
 diff --git a/test/server/providers/Audible.test.js b/test/server/providers/Audible.test.js

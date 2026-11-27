@@ -73,6 +73,14 @@
         {{ durationPretty }}
       </div>
     </div>
+    <div v-if="formatPretty" role="paragraph" class="flex py-0.5">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelFormat }}</span>
+      </div>
+      <div :title="formatTooltip">
+        {{ formatPretty }}
+      </div>
+    </div>
     <div role="paragraph" class="flex py-0.5">
       <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
         <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSize }}</span>
@@ -188,6 +196,51 @@ export default {
     audioSourceTracks() {
       if (this.isPodcast) return []
       return this.tracks.length ? this.tracks : (this.media.audioFiles?.length ? this.media.audioFiles : [])
+    },
+    formatData() {
+      if (this.isPodcast) return null
+
+      if (this.audioSourceTracks.length) {
+        const formats = []
+        const seen = new Set()
+        for (const t of this.audioSourceTracks) {
+          const meta = t.metadata || t.audioFile?.metadata || {}
+          let fmt = meta.ext ? String(meta.ext).replace(/^\./, '').trim().toUpperCase() : ''
+          if (!fmt && meta.filename && meta.filename.includes('.')) {
+            fmt = String(meta.filename).split('.').pop().trim().toUpperCase()
+          }
+          if (!fmt && t.codec) {
+            fmt = String(t.codec).trim().toUpperCase()
+          }
+          if (fmt && !seen.has(fmt)) {
+            seen.add(fmt)
+            formats.push(fmt)
+          }
+        }
+        if (!formats.length) return null
+        return {
+          pretty: formats.join(', '),
+          tooltip: formats.length > 1 ? `Tracks vary: ${formats.join(', ')}` : null
+        }
+      }
+
+      if (this.media.ebookFile) {
+        const eb = this.media.ebookFile.ebookFormat || this.media.ebookFile.metadata?.ext
+        if (eb) {
+          return {
+            pretty: String(eb).replace(/^\./, '').trim().toUpperCase(),
+            tooltip: null
+          }
+        }
+      }
+
+      return null
+    },
+    formatPretty() {
+      return this.formatData?.pretty || null
+    },
+    formatTooltip() {
+      return this.formatData?.tooltip || null
     },
     bitrateData() {
       if (!this.audioSourceTracks.length) return null

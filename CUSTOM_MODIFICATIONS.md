@@ -315,13 +315,14 @@ Displays the total number of books in each playlist at a glance on the playlist 
 
 ---
 
-## 11. Book Details Audio Specs Display (Bitrate, Sample Rate & Audio Channels)
+## 11. Book Details Audio Specs Display (Format, Bitrate, Sample Rate & Audio Channels)
 
 ### Summary
-Displays the audio bitrate, sample rate, and audio channels directly on the book details page under the file size, and persists `sampleRate` on `AudioFile` records during scans.
+Displays the file format (e.g. `M4B`, `MP3`), audio bitrate, sample rate, and audio channels directly on the book details page around the file size, and persists `sampleRate` on `AudioFile` records during scans.
 
 ### Key Details
-- Located in `client/components/content/LibraryItemDetails.vue` below the existing `Size` metadata row in strict order: `Bitrate`, `Sample Rate`, `Audio Channels`.
+- Located in `client/components/content/LibraryItemDetails.vue` in strict order: `Duration`, `Format`, `Size`, `Bitrate`, `Sample Rate`, `Audio Channels`.
+- **Format**: Extracts the uppercase file format (`M4B`, `MP3`, `M4A`, etc., or eBook format fallback when no audio files exist), joining multiple distinct formats if tracks differ.
 - **Bitrate**: Formats bitrates in standard `kbps` (e.g., `128 kbps`, `64 kbps`) with duration-weighted average (`~128 kbps`) and tooltip when tracks vary, plus `(media.size * 8) / media.duration` fallback.
 - **Sample Rate**: Persists `sampleRate` (in Hz from `ffprobe`) in `server/objects/files/AudioFile.js` (`setDataFromProbe`, `toJSON`, `construct`, `updateFromScan`) and formats as `kHz` (e.g., `44.1 kHz`, `22.05 kHz`, `48 kHz`) with range + tooltip if multi-track files differ.
 - **Audio Channels**: Formats `channels` / `channelLayout` cleanly (`Mono (1 ch)`, `Stereo (2 ch)`, or `<layout> (<n> ch)`) with mixed-track range + tooltip if tracks differ.
@@ -413,7 +414,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
 | `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 | `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
-| `client/components/content/LibraryItemDetails.vue` | Audio bitrate, sample rate, and audio channels display under Size on book details page |
+| `client/components/content/LibraryItemDetails.vue` | File format, audio bitrate, sample rate, and audio channels display on book details page |
 | `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
 | `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 | `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
