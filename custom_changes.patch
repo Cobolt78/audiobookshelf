@@ -1,9 +1,9 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..c211298c
+index 00000000..b1cf596f
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,493 @@
 +# Audiobookshelf Custom Modifications (`v2.38.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
@@ -406,7 +406,22 @@ index 00000000..c211298c
 +
 +---
 +
-+## 14. Modified Files Inventory
++## 14. DailyLog In-Memory RAM Cap & Tail-Streaming Startup Protection
++
++### Summary
++* **Problem**: `DailyLog.appendLog()` pushed every single log entry of the day onto an unbounded `this.logs` array in RAM, and `DailyLog.loadLogs()` read and parsed the entire same-day log file into memory at startup (`fileUtils.readTextFile`), even though `LogManager.getMostRecentCurrentDailyLogs()` only ever returns `.slice(-5000)`. When `DEBUG` logging combined with heavy library scans produced ~1.14–1.25 GB daily log files, retained V8 heap grew to the ~4.16 GB Node heap limit and crashed the server (`exit code 134`, `JavaScript heap out of memory`).
++* **Fix**:
++  1. Capped in-memory `DailyLog.logs` at `5000` entries in `server/objects/DailyLog.js` (`appendLog` trims periodically past `5500` back to the latest `5000`, while still persisting every line to disk).
++  2. Replaced full-file read in `loadLogs()` with tail-window `fs.createReadStream` (`MAX_TAIL_READ_BYTES = 10 MB`) via `readline`, keeping at most `5000` parsed entries in memory and only rewriting bad lines when scanning from byte `0` (`!isTailRead`).
++  3. Added automated unit tests in `test/server/objects/DailyLog.test.js` covering append trimming, large-file tail streaming, and malformed-line cleanup.
++
++### Modified Files:
++* `server/objects/DailyLog.js`
++* `test/server/objects/DailyLog.test.js`
++
++---
++
++## 15. Modified Files Inventory
 +
 +| File Path | Description |
 +| :--- | :--- |
@@ -460,6 +475,7 @@ index 00000000..c211298c
 +| `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 +| `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 +| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
++| `server/objects/DailyLog.js` | 5,000-entry in-memory log cap and 10 MB tail-streaming startup loader |
 +| `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
 +| `server/providers/Audible.js` | Audible series catalog scraper, strict author/series validation, contributor parsing, hierarchy parser, and release categorization |
 +| `server/providers/iTunes.js` | iTunes audiobook series scraper, anti-false-positive author & series matching, ownership filtering, and rate pacing |
@@ -476,6 +492,7 @@ index 00000000..c211298c
 +| `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
 +| `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
 +| `test/server/objects/AudioFile.test.js` | Automated unit tests verifying `AudioFile` `sampleRate` and channel metadata persistence |
++| `test/server/objects/DailyLog.test.js` | Automated unit tests verifying `DailyLog` 5,000-line RAM cap and tail-streaming startup loader |
 +| `test/server/models/SeriesProviderEntry.test.js` | Automated unit tests for SeriesProviderEntry model, migrations, and schema |
 +| `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 +| `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
@@ -8505,6 +8522,153 @@ index 00000000..6e460580
 +}
 +
 +module.exports = SeriesProviderEntry
+diff --git a/server/objects/DailyLog.js b/server/objects/DailyLog.js
+index 3eeab15a..13dbbdba 100644
+--- a/server/objects/DailyLog.js
++++ b/server/objects/DailyLog.js
+@@ -1,15 +1,22 @@
+ const Path = require('path')
++const readline = require('readline')
+ const date = require('../libs/dateAndTime')
+ const fs = require('../libs/fsExtra')
+-const fileUtils = require('../utils/fileUtils')
+ const Logger = require('../Logger')
+ 
++const MAX_IN_MEMORY_LOGS = 5000
++const IN_MEMORY_TRIM_THRESHOLD = 5500
++const MAX_TAIL_READ_BYTES = 10 * 1024 * 1024
++
+ class DailyLog {
+   /**
+-   * 
++   *
+    * @param {string} dailyLogDirPath Path to daily logs /metadata/logs/daily
++   * @param {Object} [options]
++   * @param {number} [options.maxInMemoryLogs]
++   * @param {number} [options.maxTailReadBytes]
+    */
+-  constructor(dailyLogDirPath) {
++  constructor(dailyLogDirPath, options = {}) {
+     this.id = date.format(new Date(), 'YYYY-MM-DD')
+ 
+     this.dailyLogDirPath = dailyLogDirPath
+@@ -17,6 +24,8 @@ class DailyLog {
+     this.fullPath = Path.join(this.dailyLogDirPath, this.filename)
+ 
+     this.createdAt = Date.now()
++    this.maxInMemoryLogs = options.maxInMemoryLogs || MAX_IN_MEMORY_LOGS
++    this.maxTailReadBytes = options.maxTailReadBytes || MAX_TAIL_READ_BYTES
+ 
+     /** @type {import('../managers/LogManager').LogObject[]} */
+     this.logs = []
+@@ -59,11 +68,16 @@ class DailyLog {
+   }
+ 
+   /**
+-   * 
+-   * @param {import('../managers/LogManager').LogObject} logObj 
++   *
++   * @param {import('../managers/LogManager').LogObject} logObj
+    */
+   appendLog(logObj) {
+     this.logs.push(logObj)
++    // Trim periodically so in-memory logs stay bounded without slicing on every line
++    const trimThreshold = Math.max(this.maxInMemoryLogs, IN_MEMORY_TRIM_THRESHOLD)
++    if (this.logs.length > trimThreshold || (this.maxInMemoryLogs < IN_MEMORY_TRIM_THRESHOLD && this.logs.length > this.maxInMemoryLogs)) {
++      this.logs = this.logs.slice(-this.maxInMemoryLogs)
++    }
+     return this.appendLogLine(JSON.stringify(logObj) + '\n')
+   }
+ 
+@@ -90,41 +104,62 @@ class DailyLog {
+   }
+ 
+   /**
+-   * Load all logs from file
+-   * Parses lines and re-saves the file if bad lines are removed
++   * Load the most recent logs from file (streaming only the tail when files are large)
++   * Parses lines and re-saves small files if bad lines are removed
+    */
+   async loadLogs() {
+-    if (!await fs.pathExists(this.fullPath)) {
++    if (!(await fs.pathExists(this.fullPath))) {
+       console.error('Daily log does not exist')
+       return
+     }
+ 
+-    const text = await fileUtils.readTextFile(this.fullPath)
++    const stat = await fs.stat(this.fullPath)
++    if (!stat.size) {
++      this.logs = []
++      Logger.debug(`[DailyLog] ${this.id}: Loaded 0 Logs`)
++      return
++    }
+ 
++    const startByte = Math.max(0, stat.size - this.maxTailReadBytes)
++    const isTailRead = startByte > 0
++    let skippedPartialFirstLine = !isTailRead
+     let hasFailures = false
++    const parsedLogs = []
+ 
+-    let logLines = text.split(/\r?\n/)
+-    // remove last log if empty
+-    if (logLines.length && !logLines[logLines.length - 1]) logLines = logLines.slice(0, -1)
++    const stream = fs.createReadStream(this.fullPath, {
++      encoding: 'utf8',
++      start: startByte
++    })
++    const rl = readline.createInterface({
++      input: stream,
++      crlfDelay: Infinity
++    })
+ 
+-    // JSON parse log lines
+-    this.logs = logLines.map(t => {
+-      if (!t) {
++    for await (const line of rl) {
++      if (!skippedPartialFirstLine) {
++        skippedPartialFirstLine = true
++        continue
++      }
++      if (!line) {
+         hasFailures = true
+-        return null
++        continue
+       }
+       try {
+-        return JSON.parse(t)
++        parsedLogs.push(JSON.parse(line))
++        if (parsedLogs.length > this.maxInMemoryLogs + 500) {
++          parsedLogs.splice(0, parsedLogs.length - this.maxInMemoryLogs)
++        }
+       } catch (err) {
+-        console.error('Failed to parse log line', t, err)
++        console.error('Failed to parse log line', line, err)
+         hasFailures = true
+-        return null
+       }
+-    }).filter(l => !!l)
++    }
++
++    this.logs = parsedLogs.length > this.maxInMemoryLogs ? parsedLogs.slice(-this.maxInMemoryLogs) : parsedLogs
+ 
+-    // Rewrite log file to remove errors
+-    if (hasFailures) {
+-      const newLogLines = this.logs.map(l => JSON.stringify(l)).join('\n') + '\n'
++    // Rewrite log file to remove bad lines only when the full file was inspected (never truncate tail-read large logs)
++    if (!isTailRead && hasFailures) {
++      const newLogLines = this.logs.map((l) => JSON.stringify(l)).join('\n') + '\n'
+       await fs.writeFile(this.fullPath, newLogLines)
+       console.log('Re-Saved log file to remove bad lines')
+     }
+@@ -132,4 +167,6 @@ class DailyLog {
+     Logger.debug(`[DailyLog] ${this.id}: Loaded ${this.logs.length} Logs`)
+   }
+ }
++DailyLog.MAX_IN_MEMORY_LOGS = MAX_IN_MEMORY_LOGS
++DailyLog.MAX_TAIL_READ_BYTES = MAX_TAIL_READ_BYTES
+ module.exports = DailyLog
+\ No newline at end of file
 diff --git a/server/objects/files/AudioFile.js b/server/objects/files/AudioFile.js
 index c0c425ba..bd098414 100644
 --- a/server/objects/files/AudioFile.js
@@ -12559,6 +12723,79 @@ index 00000000..88703341
 +    const updated = existing.updateFromScan(rescanned)
 +    expect(updated).to.equal(true)
 +    expect(existing.sampleRate).to.equal(22050)
++  })
++})
+diff --git a/test/server/objects/DailyLog.test.js b/test/server/objects/DailyLog.test.js
+new file mode 100644
+index 00000000..16a582c2
+--- /dev/null
++++ b/test/server/objects/DailyLog.test.js
+@@ -0,0 +1,67 @@
++const { expect } = require('chai')
++const sinon = require('sinon')
++const os = require('os')
++const path = require('path')
++const fs = require('../../../server/libs/fsExtra')
++const DailyLog = require('../../../server/objects/DailyLog')
++const Logger = require('../../../server/Logger')
++
++describe('DailyLog', function () {
++  let tempDir
++
++  beforeEach(async function () {
++    sinon.stub(Logger, 'debug')
++    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'abs-dailylog-test-'))
++  })
++
++  afterEach(async function () {
++    sinon.restore()
++    if (tempDir) {
++      await fs.remove(tempDir)
++    }
++  })
++
++  it('caps in-memory logs on appendLog while still persisting all lines to disk', async function () {
++    const dailyLog = new DailyLog(tempDir, { maxInMemoryLogs: 5 })
++
++    for (let i = 1; i <= 12; i++) {
++      await dailyLog.appendLog({ timestamp: `t${i}`, source: 'test.js:1', message: `msg-${i}`, levelName: 'INFO', level: 2 })
++    }
++
++    expect(dailyLog.logs.length).to.equal(5)
++    expect(dailyLog.logs.map((l) => l.message)).to.deep.equal(['msg-8', 'msg-9', 'msg-10', 'msg-11', 'msg-12'])
++
++    const diskLines = (await fs.readFile(dailyLog.fullPath, 'utf8')).trim().split(/\r?\n/)
++    expect(diskLines.length).to.equal(12)
++  })
++
++  it('streams only the tail of oversized log files without throwing or dropping disk history', async function () {
++    const dailyLog = new DailyLog(tempDir, { maxInMemoryLogs: 4, maxTailReadBytes: 700 })
++    const lines = []
++    for (let i = 1; i <= 30; i++) {
++      lines.push(JSON.stringify({ timestamp: `t${i}`, source: 'test.js:1', message: `line-${i}`, levelName: 'INFO', level: 2 }))
++    }
++    const content = lines.join('\n') + '\n'
++    await fs.writeFile(dailyLog.fullPath, content, 'utf8')
++    const initialSize = (await fs.stat(dailyLog.fullPath)).size
++
++    await dailyLog.loadLogs()
++
++    expect(dailyLog.logs.length).to.equal(4)
++    expect(dailyLog.logs.map((l) => l.message)).to.deep.equal(['line-27', 'line-28', 'line-29', 'line-30'])
++    expect((await fs.stat(dailyLog.fullPath)).size).to.equal(initialSize)
++  })
++
++  it('cleans malformed lines on small files when reading from byte 0', async function () {
++    const dailyLog = new DailyLog(tempDir, { maxInMemoryLogs: 10, maxTailReadBytes: 10000 })
++    const valid1 = JSON.stringify({ timestamp: 't1', source: 's', message: 'first', levelName: 'INFO', level: 2 })
++    const valid2 = JSON.stringify({ timestamp: 't2', source: 's', message: 'second', levelName: 'INFO', level: 2 })
++    await fs.writeFile(dailyLog.fullPath, `${valid1}\nnot-json\n${valid2}\n`, 'utf8')
++
++    await dailyLog.loadLogs()
++
++    expect(dailyLog.logs.map((l) => l.message)).to.deep.equal(['first', 'second'])
++    const rewritten = (await fs.readFile(dailyLog.fullPath, 'utf8')).trim().split(/\r?\n/)
++    expect(rewritten.length).to.equal(2)
 +  })
 +})
 diff --git a/test/server/providers/Audible.test.js b/test/server/providers/Audible.test.js

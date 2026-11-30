@@ -400,7 +400,22 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 
 ---
 
-## 14. Modified Files Inventory
+## 14. DailyLog In-Memory RAM Cap & Tail-Streaming Startup Protection
+
+### Summary
+* **Problem**: `DailyLog.appendLog()` pushed every single log entry of the day onto an unbounded `this.logs` array in RAM, and `DailyLog.loadLogs()` read and parsed the entire same-day log file into memory at startup (`fileUtils.readTextFile`), even though `LogManager.getMostRecentCurrentDailyLogs()` only ever returns `.slice(-5000)`. When `DEBUG` logging combined with heavy library scans produced ~1.14–1.25 GB daily log files, retained V8 heap grew to the ~4.16 GB Node heap limit and crashed the server (`exit code 134`, `JavaScript heap out of memory`).
+* **Fix**:
+  1. Capped in-memory `DailyLog.logs` at `5000` entries in `server/objects/DailyLog.js` (`appendLog` trims periodically past `5500` back to the latest `5000`, while still persisting every line to disk).
+  2. Replaced full-file read in `loadLogs()` with tail-window `fs.createReadStream` (`MAX_TAIL_READ_BYTES = 10 MB`) via `readline`, keeping at most `5000` parsed entries in memory and only rewriting bad lines when scanning from byte `0` (`!isTailRead`).
+  3. Added automated unit tests in `test/server/objects/DailyLog.test.js` covering append trimming, large-file tail streaming, and malformed-line cleanup.
+
+### Modified Files:
+* `server/objects/DailyLog.js`
+* `test/server/objects/DailyLog.test.js`
+
+---
+
+## 15. Modified Files Inventory
 
 | File Path | Description |
 | :--- | :--- |
@@ -454,6 +469,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 | `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 | `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
+| `server/objects/DailyLog.js` | 5,000-entry in-memory log cap and 10 MB tail-streaming startup loader |
 | `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
 | `server/providers/Audible.js` | Audible series catalog scraper, strict author/series validation, contributor parsing, hierarchy parser, and release categorization |
 | `server/providers/iTunes.js` | iTunes audiobook series scraper, anti-false-positive author & series matching, ownership filtering, and rate pacing |
@@ -470,6 +486,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
 | `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
 | `test/server/objects/AudioFile.test.js` | Automated unit tests verifying `AudioFile` `sampleRate` and channel metadata persistence |
+| `test/server/objects/DailyLog.test.js` | Automated unit tests verifying `DailyLog` 5,000-line RAM cap and tail-streaming startup loader |
 | `test/server/models/SeriesProviderEntry.test.js` | Automated unit tests for SeriesProviderEntry model, migrations, and schema |
 | `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 | `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
