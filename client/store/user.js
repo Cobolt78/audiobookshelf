@@ -2,8 +2,8 @@ export const state = () => ({
   user: null,
   accessToken: null,
   settings: {
-    orderBy: 'media.metadata.title',
-    orderDesc: false,
+    orderBy: 'addedAt',
+    orderDesc: true,
     filterBy: 'all',
     playbackRate: 1,
     playbackRateIncrementDecrement: 0.1,

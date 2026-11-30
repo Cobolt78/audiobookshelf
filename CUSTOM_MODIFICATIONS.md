@@ -446,12 +446,13 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/pages/library/_library/series/_id.vue` | Mounts external series tracking panel on series details page |
 | `client/plugins/init.client.js` | Resilient Base64 decode fallback to plain text |
 | `client/store/globals.js` | State and mutations for Series Quick Match target IDs and Selective Match modal config |
+| `client/store/user.js` | Default library sort order for new users (Added Date, newest first) |
 | `client/strings/en-us.json` | English string localizations for scan actions, selective match, series badges, and tooltips |
 | `server/scanner/Scanner.js` | Quick match item update path, selective field matching, ASIN/ISBN skip override, and reconciliation hook |
 | `test/server/scanner/SelectiveMatch.test.js` | Automated unit tests for selective field matching, strict ignore, and ASIN/ISBN skip override |
 | `server/Database.js` | Registered Bandwidth and SeriesProviderEntry models, schema sync, and idempotent column verification |
 | `server/Server.js` | Global middleware hook and shutdown flush for BandwidthManager |
-| `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, and uncapped category search |
+| `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, uncapped category search, and tag access filtering |
 | `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
 | `server/controllers/SeriesController.js` | Series detail response extended with provider tracking data |
 | `server/controllers/StatsController.js` | REST controller methods for bandwidth stats with trafficType and date params |
@@ -468,6 +469,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
 | `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 | `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
+| `server/models/User.js` | Added `isTagAccessible` helper for filtering inaccessible tag names |
 | `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
 | `server/objects/DailyLog.js` | 5,000-entry in-memory log cap and 10 MB tail-streaming startup loader |
 | `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
@@ -491,3 +493,23 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 | `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
 | `test/server/queries/BookTagFilter.test.js` | Automated unit test verifying `missing.tags-one-or-fewer` returns 0/1-tag books and excludes 2+ tags |
+
+---
+
+## 16. New User Default Sort & Tag Access Filtering
+
+### Summary
+1. **First-Time Library Sort Default (Newest First)**:
+   - Changed the default library sort for users who have not yet configured sorting from `Title (A–Z)` to `Added Date (Newest → Oldest)`.
+   - Updated `orderBy: 'addedAt'` and `orderDesc: true` in `client/store/user.js` so the very first visit to a library bookshelf shows the most recently added books first.
+   - Only affects users without persisted settings (settings are stored per-browser in `localStorage`); existing users with a saved sort are unaffected.
+
+2. **Hide Inaccessible Tag Names in Library Filter**:
+   - Added `isTagAccessible(tag)` to `server/models/User.js`, mirroring `checkCanAccessLibraryItemWithTags` for a single tag (handles both allowlist and denylist `selectedTagsNotAccessible` modes).
+   - Filtered the `filterdata.tags` list returned by `GET /api/libraries/:id?include=filterdata` and `GET /api/libraries/:id/filterdata` in `server/controllers/LibraryController.js` so users no longer see tag names they cannot access in the library filter dropdown.
+   - Uses a shallow copy of the globally cached filter data so the shared cache is never mutated.
+
+### Modified Files:
+* `client/store/user.js`
+* `server/models/User.js`
+* `server/controllers/LibraryController.js`

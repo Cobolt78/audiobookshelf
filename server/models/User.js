@@ -667,6 +667,23 @@ class User extends Model {
   }
 
   /**
+   * Check if a single tag is accessible to this user
+   *
+   * @param {string} tag
+   * @returns {boolean}
+   */
+  isTagAccessible(tag) {
+    if (this.permissions?.accessAllTags) return true
+    const itemTagsSelected = this.permissions?.itemTagsSelected || []
+    if (this.permissions?.selectedTagsNotAccessible) {
+      // Denylist mode: tags in itemTagsSelected are NOT accessible
+      return !itemTagsSelected.includes(tag)
+    }
+    // Allowlist mode: only tags in itemTagsSelected are accessible
+    return itemTagsSelected.includes(tag)
+  }
+
+  /**
    * Check user can access library item
    *
    * @param {import('./LibraryItem')} libraryItem

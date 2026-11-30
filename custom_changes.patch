@@ -1,9 +1,9 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..b1cf596f
+index 00000000..23996daa
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,515 @@
 +# Audiobookshelf Custom Modifications (`v2.38.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
@@ -452,12 +452,13 @@ index 00000000..b1cf596f
 +| `client/pages/library/_library/series/_id.vue` | Mounts external series tracking panel on series details page |
 +| `client/plugins/init.client.js` | Resilient Base64 decode fallback to plain text |
 +| `client/store/globals.js` | State and mutations for Series Quick Match target IDs and Selective Match modal config |
++| `client/store/user.js` | Default library sort order for new users (Added Date, newest first) |
 +| `client/strings/en-us.json` | English string localizations for scan actions, selective match, series badges, and tooltips |
 +| `server/scanner/Scanner.js` | Quick match item update path, selective field matching, ASIN/ISBN skip override, and reconciliation hook |
 +| `test/server/scanner/SelectiveMatch.test.js` | Automated unit tests for selective field matching, strict ignore, and ASIN/ISBN skip override |
 +| `server/Database.js` | Registered Bandwidth and SeriesProviderEntry models, schema sync, and idempotent column verification |
 +| `server/Server.js` | Global middleware hook and shutdown flush for BandwidthManager |
-+| `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, and uncapped category search |
++| `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, uncapped category search, and tag access filtering |
 +| `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
 +| `server/controllers/SeriesController.js` | Series detail response extended with provider tracking data |
 +| `server/controllers/StatsController.js` | REST controller methods for bandwidth stats with trafficType and date params |
@@ -474,6 +475,7 @@ index 00000000..b1cf596f
 +| `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
 +| `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 +| `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
++| `server/models/User.js` | Added `isTagAccessible` helper for filtering inaccessible tag names |
 +| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
 +| `server/objects/DailyLog.js` | 5,000-entry in-memory log cap and 10 MB tail-streaming startup loader |
 +| `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
@@ -497,6 +499,26 @@ index 00000000..b1cf596f
 +| `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 +| `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
 +| `test/server/queries/BookTagFilter.test.js` | Automated unit test verifying `missing.tags-one-or-fewer` returns 0/1-tag books and excludes 2+ tags |
++
++---
++
++## 16. New User Default Sort & Tag Access Filtering
++
++### Summary
++1. **First-Time Library Sort Default (Newest First)**:
++   - Changed the default library sort for users who have not yet configured sorting from `Title (A–Z)` to `Added Date (Newest → Oldest)`.
++   - Updated `orderBy: 'addedAt'` and `orderDesc: true` in `client/store/user.js` so the very first visit to a library bookshelf shows the most recently added books first.
++   - Only affects users without persisted settings (settings are stored per-browser in `localStorage`); existing users with a saved sort are unaffected.
++
++2. **Hide Inaccessible Tag Names in Library Filter**:
++   - Added `isTagAccessible(tag)` to `server/models/User.js`, mirroring `checkCanAccessLibraryItemWithTags` for a single tag (handles both allowlist and denylist `selectedTagsNotAccessible` modes).
++   - Filtered the `filterdata.tags` list returned by `GET /api/libraries/:id?include=filterdata` and `GET /api/libraries/:id/filterdata` in `server/controllers/LibraryController.js` so users no longer see tag names they cannot access in the library filter dropdown.
++   - Uses a shallow copy of the globally cached filter data so the shared cache is never mutated.
++
++### Modified Files:
++* `client/store/user.js`
++* `server/models/User.js`
++* `server/controllers/LibraryController.js`
 diff --git a/GEMINI.md b/GEMINI.md
 new file mode 100644
 index 00000000..466d46bd
@@ -4430,6 +4452,21 @@ index 7b416196..cb69666b 100644
    },
    resetSelectedMediaItems(state) {
      state.selectedMediaItems = []
+diff --git a/client/store/user.js b/client/store/user.js
+index 96e79d12..282d0e29 100644
+--- a/client/store/user.js
++++ b/client/store/user.js
+@@ -2,8 +2,8 @@ export const state = () => ({
+   user: null,
+   accessToken: null,
+   settings: {
+-    orderBy: 'media.metadata.title',
+-    orderDesc: false,
++    orderBy: 'addedAt',
++    orderDesc: true,
+     filterBy: 'all',
+     playbackRate: 1,
+     playbackRateIncrementDecrement: 0.1,
 diff --git a/client/strings/en-us.json b/client/strings/en-us.json
 index d9d6325e..b7f9caf1 100644
 --- a/client/strings/en-us.json
@@ -4755,7 +4792,7 @@ index 0b2a0dd6..7b738eed 100644
      Logger.info('[Server] Watcher Closed')
      await SocketAuthority.close()
 diff --git a/server/controllers/LibraryController.js b/server/controllers/LibraryController.js
-index ac23b683..a39e56a2 100644
+index ac23b683..3c88f569 100644
 --- a/server/controllers/LibraryController.js
 +++ b/server/controllers/LibraryController.js
 @@ -19,6 +19,7 @@ const Scanner = require('../scanner/Scanner')
@@ -4766,7 +4803,18 @@ index ac23b683..a39e56a2 100644
  
  const libraryFilters = require('../utils/queries/libraryFilters')
  const libraryItemsPodcastFilters = require('../utils/queries/libraryItemsPodcastFilters')
-@@ -302,6 +303,8 @@ class LibraryController {
+@@ -222,7 +223,9 @@ class LibraryController {
+   async findOne(req, res) {
+     const includeArray = (req.query.include || '').split(',')
+     if (includeArray.includes('filterdata')) {
+-      const filterdata = await libraryFilters.getFilterData(req.library.mediaType, req.library.id)
++      // Shallow copy to avoid mutating the globally cached filter data
++      const filterdata = { ...(await libraryFilters.getFilterData(req.library.mediaType, req.library.id)) }
++      filterdata.tags = (filterdata.tags || []).filter((tag) => req.user.isTagAccessible(tag))
+ 
+       return res.json({
+         filterdata,
+@@ -302,6 +305,8 @@ class LibraryController {
      let hasUpdates = false
      let hasUpdatedDisableWatcher = false
      let hasUpdatedScanCron = false
@@ -4775,7 +4823,7 @@ index ac23b683..a39e56a2 100644
      if (req.body.settings) {
        for (const key in req.body.settings) {
          if (!Object.keys(defaultLibrarySettings).includes(key)) {
-@@ -318,13 +321,15 @@ class LibraryController {
+@@ -318,13 +323,15 @@ class LibraryController {
              updatedSettings[key] = [...req.body.settings[key]]
              Logger.debug(`[LibraryController] Library "${req.library.name}" updating setting "${key}" to "${updatedSettings[key]}"`)
            }
@@ -4792,7 +4840,7 @@ index ac23b683..a39e56a2 100644
  
              hasUpdates = true
              updatedSettings[key] = req.body.settings[key]
-@@ -343,7 +348,7 @@ class LibraryController {
+@@ -343,7 +350,7 @@ class LibraryController {
              updatedSettings[key] = req.body.settings[key] === null ? null : Number(req.body.settings[key])
              Logger.debug(`[LibraryController] Library "${req.library.name}" updating setting "${key}" to "${updatedSettings[key]}"`)
            }
@@ -4801,7 +4849,7 @@ index ac23b683..a39e56a2 100644
            if (req.body.settings[key] !== null && isNaN(req.body.settings[key])) {
              Logger.error(`[LibraryController] Invalid request. Setting "${key}" must be a number`)
              return res.status(400).send(`Invalid request. Setting "${key}" must be a number`)
-@@ -353,6 +358,7 @@ class LibraryController {
+@@ -353,6 +360,7 @@ class LibraryController {
            }
            if (req.body.settings[key] !== updatedSettings[key]) {
              hasUpdates = true
@@ -4809,7 +4857,7 @@ index ac23b683..a39e56a2 100644
              updatedSettings[key] = req.body.settings[key] === null ? null : Number(req.body.settings[key])
              Logger.debug(`[LibraryController] Library "${req.library.name}" updating setting "${key}" to "${updatedSettings[key]}"`)
            }
-@@ -496,6 +502,12 @@ class LibraryController {
+@@ -496,6 +504,12 @@ class LibraryController {
        this.cronManager.updateLibraryScanCron(req.library)
      }
  
@@ -4822,7 +4870,7 @@ index ac23b683..a39e56a2 100644
      if (hasFolderUpdates || hasUpdatedDisableWatcher) {
        req.library.libraryFolders = await req.library.getLibraryFolders()
  
-@@ -533,6 +545,10 @@ class LibraryController {
+@@ -533,6 +547,10 @@ class LibraryController {
      // Remove library watcher
      Watcher.removeLibrary(req.library)
  
@@ -4833,7 +4881,7 @@ index ac23b683..a39e56a2 100644
      // Remove collections for library
      const numCollectionsRemoved = await Database.collectionModel.removeAllForLibrary(req.library.id)
      if (numCollectionsRemoved) {
-@@ -853,13 +869,15 @@ class LibraryController {
+@@ -853,13 +871,15 @@ class LibraryController {
     * @param {Response} res
     */
    async getUserPlaylistsForLibrary(req, res) {
@@ -4851,7 +4899,18 @@ index ac23b683..a39e56a2 100644
      }
  
      if (payload.limit) {
-@@ -963,10 +981,17 @@ class LibraryController {
+@@ -878,7 +898,9 @@ class LibraryController {
+    * @param {Response} res
+    */
+   async getLibraryFilterData(req, res) {
+-    const filterData = await libraryFilters.getFilterData(req.library.mediaType, req.library.id)
++    // Shallow copy to avoid mutating the globally cached filter data
++    const filterData = { ...(await libraryFilters.getFilterData(req.library.mediaType, req.library.id)) }
++    filterData.tags = (filterData.tags || []).filter((tag) => req.user.isTagAccessible(tag))
+     res.json(filterData)
+   }
+ 
+@@ -963,10 +985,17 @@ class LibraryController {
        return res.status(400).send('Invalid request. Query param "q" must be a string')
      }
  
@@ -4871,7 +4930,7 @@ index ac23b683..a39e56a2 100644
      res.json(matches)
    }
  
-@@ -1238,8 +1263,8 @@ class LibraryController {
+@@ -1238,8 +1267,8 @@ class LibraryController {
    }
  
    /**
@@ -4882,7 +4941,7 @@ index ac23b683..a39e56a2 100644
     *
     * @param {LibraryControllerRequest} req
     * @param {Response} res
-@@ -1249,7 +1274,25 @@ class LibraryController {
+@@ -1249,7 +1278,25 @@ class LibraryController {
        Logger.error(`[LibraryController] Non-root user "${req.user.username}" attempted to match library items`)
        return res.sendStatus(403)
      }
@@ -4909,7 +4968,7 @@ index ac23b683..a39e56a2 100644
      res.sendStatus(200)
    }
  
-@@ -1498,5 +1541,131 @@ class LibraryController {
+@@ -1498,5 +1545,131 @@ class LibraryController {
  
      next()
    }
@@ -8522,6 +8581,34 @@ index 00000000..6e460580
 +}
 +
 +module.exports = SeriesProviderEntry
+diff --git a/server/models/User.js b/server/models/User.js
+index e445f658..2ba14e6f 100644
+--- a/server/models/User.js
++++ b/server/models/User.js
+@@ -666,6 +666,23 @@ class User extends Model {
+     return itemTagsSelected.some((tag) => tags.includes(tag))
+   }
+ 
++  /**
++   * Check if a single tag is accessible to this user
++   *
++   * @param {string} tag
++   * @returns {boolean}
++   */
++  isTagAccessible(tag) {
++    if (this.permissions?.accessAllTags) return true
++    const itemTagsSelected = this.permissions?.itemTagsSelected || []
++    if (this.permissions?.selectedTagsNotAccessible) {
++      // Denylist mode: tags in itemTagsSelected are NOT accessible
++      return !itemTagsSelected.includes(tag)
++    }
++    // Allowlist mode: only tags in itemTagsSelected are accessible
++    return itemTagsSelected.includes(tag)
++  }
++
+   /**
+    * Check user can access library item
+    *
 diff --git a/server/objects/DailyLog.js b/server/objects/DailyLog.js
 index 3eeab15a..13dbbdba 100644
 --- a/server/objects/DailyLog.js

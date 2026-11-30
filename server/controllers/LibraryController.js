@@ -223,7 +223,9 @@ class LibraryController {
   async findOne(req, res) {
     const includeArray = (req.query.include || '').split(',')
     if (includeArray.includes('filterdata')) {
-      const filterdata = await libraryFilters.getFilterData(req.library.mediaType, req.library.id)
+      // Shallow copy to avoid mutating the globally cached filter data
+      const filterdata = { ...(await libraryFilters.getFilterData(req.library.mediaType, req.library.id)) }
+      filterdata.tags = (filterdata.tags || []).filter((tag) => req.user.isTagAccessible(tag))
 
       return res.json({
         filterdata,
@@ -896,7 +898,9 @@ class LibraryController {
    * @param {Response} res
    */
   async getLibraryFilterData(req, res) {
-    const filterData = await libraryFilters.getFilterData(req.library.mediaType, req.library.id)
+    // Shallow copy to avoid mutating the globally cached filter data
+    const filterData = { ...(await libraryFilters.getFilterData(req.library.mediaType, req.library.id)) }
+    filterData.tags = (filterData.tags || []).filter((tag) => req.user.isTagAccessible(tag))
     res.json(filterData)
   }
 
