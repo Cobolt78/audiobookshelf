@@ -1,4 +1,4 @@
-# Audiobookshelf Custom Modifications (`v2.38.0-custom`)
+# Audiobookshelf Custom Modifications (`v2.39.0-custom`)
 
 This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
 
@@ -271,20 +271,22 @@ npx pkg --config package.json -t node24-win-x64 -o ./dist/win/audiobookshelf -C 
 
 ### Local Deployment & Verification:
 ```powershell
+Stop-Process -Name "RestartOnCrash" -Force -ErrorAction SilentlyContinue
 Stop-Process -Name "audiobookshelf", "AudiobookshelfTray" -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 Copy-Item -Path ".\dist\win\audiobookshelf.exe" -Destination "C:\Users\David\AppData\Local\Programs\Audiobookshelf\audiobookshelf.exe" -Force
-Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "AppVersion" -Value "v2.38.0"
-Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "ServerVersion" -Value "v2.38.0"
+Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "AppVersion" -Value "v2.39.0.1"
+Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "ServerVersion" -Value "v2.39.0"
 Start-Process -FilePath "C:\Users\David\AppData\Local\Programs\Audiobookshelf\AudiobookshelfTray.exe" -WorkingDirectory "C:\Users\David\AppData\Local\Programs\Audiobookshelf"
 # Verify server health:
 curl.exe http://127.0.0.1:13381/audiobookshelf/ping
+Start-Process -FilePath "C:\Users\David\Desktop\Apps\RestartOnCrash.exe" -WorkingDirectory "C:\Users\David\Desktop\Apps"
 ```
 
 ### Git & Patch Synchronization:
 ```powershell
-# Regenerate patch against upstream baseline
-git diff v2.38.0 -- ":!custom_changes.patch" > custom_changes.patch
+# Regenerate patch against upstream baseline (UTF-8 output)
+git diff --output=custom_changes.patch v2.39.0 -- ":!custom_changes.patch"
 ```
 
 ---
@@ -421,18 +423,21 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | :--- | :--- |
 | `CUSTOM_MODIFICATIONS.md` | Comprehensive documentation of all custom features and modifications |
 | `GEMINI.md` | Antigravity paired-programming invariants and upgrade retention protocol |
-| `custom_changes.patch` | Unified Git diff against upstream `v2.38.0` baseline |
+| `custom_changes.patch` | Unified Git diff against upstream `v2.39.0` baseline |
 | `client/components/app/Appbar.vue` | Multi-book selection menu trigger for `Match (Select Fields)` |
 | `client/components/app/BookShelfCategorized.vue` | Interactive shelf header clicks, discover re-roll, search heading navigation, and encoded filter routing |
 | `client/components/app/BookShelfRow.vue` | Interactive shelf header clicks, search heading navigation, placards, and discover refresh button |
 | `client/components/app/BookShelfToolbar.vue` | Audible scan progress bar/menu and Series 3-dots actions (Quick Match, Selective Match, Quick Embed, Re-Scan, Download) |
 | `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
+| `client/components/app/LazyBookshelf.vue` | Bottom slot on `series-books` page for external series tracking panel |
 | `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 | `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
 | `client/components/content/LibraryItemDetails.vue` | File format, audio bitrate, sample rate, and audio channels display on book details page |
 | `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
+| `client/components/controls/SortSelect.vue` | Selected sort title tooltip and dynamic-width dropdown menu (`w-max max-w-xs`) |
 | `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 | `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
+| `client/components/modals/libraries/EditModal.vue` | Scrollable tab body with pinned footer and default Audible series scraper settings |
 | `client/components/modals/libraries/ScheduleScan.vue` | Audible series scan automated schedule configuration |
 | `client/components/tables/library/LibrariesTable.vue` | Action tooltips for Scan, Match Books, Match Books (Select Fields), and Audible Scan |
 | `client/components/tables/library/LibraryItem.vue` | Context menu triggers for Match Books (Select Fields) and Audible quick & full scan |
@@ -442,6 +447,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/pages/config/bandwidth.vue` | Responsive Bandwidth Stats dashboard with 48h SVG waveform, 24h hourly breakdown, item breakdown, and date filters |
 | `client/pages/config/index.vue` | Bandwidth tracking toggle and custom local LAN subnets/IPs input in Settings > General |
 | `client/pages/config/users/_id/index.vue` | Data transferred stat on user profile card |
+| `client/pages/library/_library/bookshelf/_id.vue` | Enables `watchQuery: true` so shelf query/filter transitions trigger `asyncData` refreshes |
 | `client/pages/library/_library/search.vue` | Expandable full-category search results grid with `?category=` routing |
 | `client/pages/library/_library/series/_id.vue` | Mounts external series tracking panel on series details page |
 | `client/plugins/init.client.js` | Resilient Base64 decode fallback to plain text |
@@ -456,6 +462,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
 | `server/controllers/SeriesController.js` | Series detail response extended with provider tracking data |
 | `server/controllers/StatsController.js` | REST controller methods for bandwidth stats with trafficType and date params |
+| `server/managers/ApiCacheManager.js` | Bypasses response cache when `refreshDiscover` query parameter is set |
 | `server/managers/BandwidthManager.js` | In-memory buffering, request categorization, 10m/hourly buckets, auto-pruning, public WAN IP detection, and CIDR evaluation |
 | `server/managers/CronManager.js` | Scheduled cron job for automated Audible series scraper sync |
 | `server/managers/SeriesProviderManager.js` | Background scan execution, quick scan delta logic, iTunes fallback, real-time book reconciliation, rate limiting, and WebSocket events |
@@ -467,6 +474,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/models/BandwidthTimeStat.js` | Sequelize model and table definition for rolling 48-hour 10-minute bandwidth stats |
 | `server/models/Book.js` | JSDoc `sampleRate` property on `AudioFileObject` |
 | `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
+| `server/models/LibraryItem.js` | Added `upcoming-series` personalized home shelf (`getSeriesWithUpcomingReleases`) |
 | `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 | `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 | `server/models/User.js` | Added `isTagAccessible` helper for filtering inaccessible tag names |

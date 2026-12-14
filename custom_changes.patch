@@ -1,10 +1,10 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..23996daa
+index 00000000..bcdaa247
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,515 @@
-+# Audiobookshelf Custom Modifications (`v2.38.0-custom`)
+@@ -0,0 +1,523 @@
++# Audiobookshelf Custom Modifications (`v2.39.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
 +
@@ -277,20 +277,22 @@ index 00000000..23996daa
 +
 +### Local Deployment & Verification:
 +```powershell
++Stop-Process -Name "RestartOnCrash" -Force -ErrorAction SilentlyContinue
 +Stop-Process -Name "audiobookshelf", "AudiobookshelfTray" -Force -ErrorAction SilentlyContinue
 +Start-Sleep -Seconds 2
 +Copy-Item -Path ".\dist\win\audiobookshelf.exe" -Destination "C:\Users\David\AppData\Local\Programs\Audiobookshelf\audiobookshelf.exe" -Force
-+Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "AppVersion" -Value "v2.38.0"
-+Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "ServerVersion" -Value "v2.38.0"
++Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "AppVersion" -Value "v2.39.0.1"
++Set-ItemProperty -Path "HKCU:\Software\Audiobookshelf" -Name "ServerVersion" -Value "v2.39.0"
 +Start-Process -FilePath "C:\Users\David\AppData\Local\Programs\Audiobookshelf\AudiobookshelfTray.exe" -WorkingDirectory "C:\Users\David\AppData\Local\Programs\Audiobookshelf"
 +# Verify server health:
 +curl.exe http://127.0.0.1:13381/audiobookshelf/ping
++Start-Process -FilePath "C:\Users\David\Desktop\Apps\RestartOnCrash.exe" -WorkingDirectory "C:\Users\David\Desktop\Apps"
 +```
 +
 +### Git & Patch Synchronization:
 +```powershell
-+# Regenerate patch against upstream baseline
-+git diff v2.38.0 -- ":!custom_changes.patch" > custom_changes.patch
++# Regenerate patch against upstream baseline (UTF-8 output)
++git diff --output=custom_changes.patch v2.39.0 -- ":!custom_changes.patch"
 +```
 +
 +---
@@ -427,18 +429,21 @@ index 00000000..23996daa
 +| :--- | :--- |
 +| `CUSTOM_MODIFICATIONS.md` | Comprehensive documentation of all custom features and modifications |
 +| `GEMINI.md` | Antigravity paired-programming invariants and upgrade retention protocol |
-+| `custom_changes.patch` | Unified Git diff against upstream `v2.38.0` baseline |
++| `custom_changes.patch` | Unified Git diff against upstream `v2.39.0` baseline |
 +| `client/components/app/Appbar.vue` | Multi-book selection menu trigger for `Match (Select Fields)` |
 +| `client/components/app/BookShelfCategorized.vue` | Interactive shelf header clicks, discover re-roll, search heading navigation, and encoded filter routing |
 +| `client/components/app/BookShelfRow.vue` | Interactive shelf header clicks, search heading navigation, placards, and discover refresh button |
 +| `client/components/app/BookShelfToolbar.vue` | Audible scan progress bar/menu and Series 3-dots actions (Quick Match, Selective Match, Quick Embed, Re-Scan, Download) |
 +| `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
++| `client/components/app/LazyBookshelf.vue` | Bottom slot on `series-books` page for external series tracking panel |
 +| `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 +| `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
 +| `client/components/content/LibraryItemDetails.vue` | File format, audio bitrate, sample rate, and audio channels display on book details page |
 +| `client/components/controls/LibraryFilterSelect.vue` | Subfilter selection checkmarks, parent category highlight, `Tags (1 or Fewer)` missing filter, and Base64 label resolution |
++| `client/components/controls/SortSelect.vue` | Selected sort title tooltip and dynamic-width dropdown menu (`w-max max-w-xs`) |
 +| `client/components/modals/BatchQuickMatchModel.vue` | Supports explicit target item IDs for Series Quick Match |
 +| `client/components/modals/BatchSelectiveMatchModal.vue` | Field-picker selective match modal with localStorage presets and ASIN/ISBN skip override |
++| `client/components/modals/libraries/EditModal.vue` | Scrollable tab body with pinned footer and default Audible series scraper settings |
 +| `client/components/modals/libraries/ScheduleScan.vue` | Audible series scan automated schedule configuration |
 +| `client/components/tables/library/LibrariesTable.vue` | Action tooltips for Scan, Match Books, Match Books (Select Fields), and Audible Scan |
 +| `client/components/tables/library/LibraryItem.vue` | Context menu triggers for Match Books (Select Fields) and Audible quick & full scan |
@@ -448,6 +453,7 @@ index 00000000..23996daa
 +| `client/pages/config/bandwidth.vue` | Responsive Bandwidth Stats dashboard with 48h SVG waveform, 24h hourly breakdown, item breakdown, and date filters |
 +| `client/pages/config/index.vue` | Bandwidth tracking toggle and custom local LAN subnets/IPs input in Settings > General |
 +| `client/pages/config/users/_id/index.vue` | Data transferred stat on user profile card |
++| `client/pages/library/_library/bookshelf/_id.vue` | Enables `watchQuery: true` so shelf query/filter transitions trigger `asyncData` refreshes |
 +| `client/pages/library/_library/search.vue` | Expandable full-category search results grid with `?category=` routing |
 +| `client/pages/library/_library/series/_id.vue` | Mounts external series tracking panel on series details page |
 +| `client/plugins/init.client.js` | Resilient Base64 decode fallback to plain text |
@@ -462,6 +468,7 @@ index 00000000..23996daa
 +| `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
 +| `server/controllers/SeriesController.js` | Series detail response extended with provider tracking data |
 +| `server/controllers/StatsController.js` | REST controller methods for bandwidth stats with trafficType and date params |
++| `server/managers/ApiCacheManager.js` | Bypasses response cache when `refreshDiscover` query parameter is set |
 +| `server/managers/BandwidthManager.js` | In-memory buffering, request categorization, 10m/hourly buckets, auto-pruning, public WAN IP detection, and CIDR evaluation |
 +| `server/managers/CronManager.js` | Scheduled cron job for automated Audible series scraper sync |
 +| `server/managers/SeriesProviderManager.js` | Background scan execution, quick scan delta logic, iTunes fallback, real-time book reconciliation, rate limiting, and WebSocket events |
@@ -473,6 +480,7 @@ index 00000000..23996daa
 +| `server/models/BandwidthTimeStat.js` | Sequelize model and table definition for rolling 48-hour 10-minute bandwidth stats |
 +| `server/models/Book.js` | JSDoc `sampleRate` property on `AudioFileObject` |
 +| `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
++| `server/models/LibraryItem.js` | Added `upcoming-series` personalized home shelf (`getSeriesWithUpcomingReleases`) |
 +| `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
 +| `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 +| `server/models/User.js` | Added `isTagAccessible` helper for filtering inaccessible tag names |
@@ -4734,7 +4742,7 @@ index 50ff714e..99b1f512 100644
     * Compare two server versions
     * @param {string} v1
 diff --git a/server/Server.js b/server/Server.js
-index 0b2a0dd6..7b738eed 100644
+index eeb737d0..ad764d5b 100644
 --- a/server/Server.js
 +++ b/server/Server.js
 @@ -39,6 +39,8 @@ const CronManager = require('./managers/CronManager')
@@ -4781,7 +4789,7 @@ index 0b2a0dd6..7b738eed 100644
      app.use((req, res, next) => {
        if (!global.ServerSettings.allowIframe) {
          // Prevent clickjacking by disallowing iframes
-@@ -552,6 +561,9 @@ class Server {
+@@ -550,6 +559,9 @@ class Server {
     */
    async stop() {
      Logger.info('=== Stopping Server ===')
@@ -4792,7 +4800,7 @@ index 0b2a0dd6..7b738eed 100644
      Logger.info('[Server] Watcher Closed')
      await SocketAuthority.close()
 diff --git a/server/controllers/LibraryController.js b/server/controllers/LibraryController.js
-index ac23b683..3c88f569 100644
+index 2972d506..37e948f4 100644
 --- a/server/controllers/LibraryController.js
 +++ b/server/controllers/LibraryController.js
 @@ -19,6 +19,7 @@ const Scanner = require('../scanner/Scanner')
@@ -4881,7 +4889,7 @@ index ac23b683..3c88f569 100644
      // Remove collections for library
      const numCollectionsRemoved = await Database.collectionModel.removeAllForLibrary(req.library.id)
      if (numCollectionsRemoved) {
-@@ -853,13 +871,15 @@ class LibraryController {
+@@ -857,13 +875,15 @@ class LibraryController {
     * @param {Response} res
     */
    async getUserPlaylistsForLibrary(req, res) {
@@ -4899,7 +4907,7 @@ index ac23b683..3c88f569 100644
      }
  
      if (payload.limit) {
-@@ -878,7 +898,9 @@ class LibraryController {
+@@ -882,7 +902,9 @@ class LibraryController {
     * @param {Response} res
     */
    async getLibraryFilterData(req, res) {
@@ -4910,7 +4918,7 @@ index ac23b683..3c88f569 100644
      res.json(filterData)
    }
  
-@@ -963,10 +985,17 @@ class LibraryController {
+@@ -967,10 +989,17 @@ class LibraryController {
        return res.status(400).send('Invalid request. Query param "q" must be a string')
      }
  
@@ -4930,7 +4938,7 @@ index ac23b683..3c88f569 100644
      res.json(matches)
    }
  
-@@ -1238,8 +1267,8 @@ class LibraryController {
+@@ -1242,8 +1271,8 @@ class LibraryController {
    }
  
    /**
@@ -4941,7 +4949,7 @@ index ac23b683..3c88f569 100644
     *
     * @param {LibraryControllerRequest} req
     * @param {Response} res
-@@ -1249,7 +1278,25 @@ class LibraryController {
+@@ -1253,7 +1282,25 @@ class LibraryController {
        Logger.error(`[LibraryController] Non-root user "${req.user.username}" attempted to match library items`)
        return res.sendStatus(403)
      }
@@ -4968,7 +4976,7 @@ index ac23b683..3c88f569 100644
      res.sendStatus(200)
    }
  
-@@ -1498,5 +1545,131 @@ class LibraryController {
+@@ -1502,5 +1549,131 @@ class LibraryController {
  
      next()
    }
@@ -5101,7 +5109,7 @@ index ac23b683..3c88f569 100644
  }
  module.exports = new LibraryController()
 diff --git a/server/controllers/LibraryItemController.js b/server/controllers/LibraryItemController.js
-index 18b1dc26..42835a43 100644
+index dcf5328c..752bdf15 100644
 --- a/server/controllers/LibraryItemController.js
 +++ b/server/controllers/LibraryItemController.js
 @@ -19,6 +19,7 @@ const RssFeedManager = require('../managers/RssFeedManager')
@@ -5180,7 +5188,7 @@ index 18b1dc26..42835a43 100644
      for (const libraryItem of libraryItems) {
        const matchResult = await Scanner.quickMatchLibraryItem(this, libraryItem, options)
 diff --git a/server/controllers/SeriesController.js b/server/controllers/SeriesController.js
-index 21c93f33..f52bc737 100644
+index 4f508d5a..5ad58d09 100644
 --- a/server/controllers/SeriesController.js
 +++ b/server/controllers/SeriesController.js
 @@ -86,6 +86,30 @@ class SeriesController {
@@ -5277,10 +5285,10 @@ index 32ed1973..fd05e8e1 100644
     *
     * @param {RequestWithUser} req
 diff --git a/server/managers/ApiCacheManager.js b/server/managers/ApiCacheManager.js
-index e34e4c05..937a84e5 100644
+index 556ea435..7d6b4170 100644
 --- a/server/managers/ApiCacheManager.js
 +++ b/server/managers/ApiCacheManager.js
-@@ -80,8 +80,8 @@ class ApiCacheManager {
+@@ -107,8 +107,8 @@ class ApiCacheManager {
       * @param {import('express').NextFunction} next
       */
      return (req, res, next) => {
@@ -8261,10 +8269,10 @@ index 708880aa..bd57825d 100644
      }
    }
 diff --git a/server/models/LibraryItem.js b/server/models/LibraryItem.js
-index 4876d52e..1780827f 100644
+index 7dcbb7ef..a32fb07a 100644
 --- a/server/models/LibraryItem.js
 +++ b/server/models/LibraryItem.js
-@@ -381,10 +381,11 @@ class LibraryItem extends Model {
+@@ -403,10 +403,11 @@ class LibraryItem extends Model {
      Logger.debug(`Loaded ${itemsInProgressPayload.items.length} of ${itemsInProgressPayload.count} items for "Continue Listening/Reading" in ${((Date.now() - fullStart) / 1000).toFixed(2)}s`)
  
      if (library.isBook) {
@@ -8277,7 +8285,7 @@ index 4876d52e..1780827f 100644
          timed(() => libraryFilters.getLibraryItemsToDiscover(library, user, include, limit)),
          timed(() => libraryFilters.getMediaFinished(library, user, include, limit)),
          timed(() => libraryFilters.getNewestAuthors(library, user, limit))
-@@ -432,6 +433,20 @@ class LibraryItem extends Model {
+@@ -454,6 +455,20 @@ class LibraryItem extends Model {
        }
        Logger.debug(`Loaded ${seriesMostRecentPayload.series.length} of ${seriesMostRecentPayload.count} series for "Recent Series" in ${seriesMostRecentResult.elapsedSeconds}s`)
  
@@ -10176,7 +10184,7 @@ index 6d14471b..5e8bea36 100644
  }
  module.exports = iTunes
 diff --git a/server/routers/ApiRouter.js b/server/routers/ApiRouter.js
-index 9a184aa6..7e666760 100644
+index 8afa652a..d5cc4d48 100644
 --- a/server/routers/ApiRouter.js
 +++ b/server/routers/ApiRouter.js
 @@ -56,6 +56,7 @@ class ApiRouter {
@@ -10215,7 +10223,7 @@ index 9a184aa6..7e666760 100644
  
      //
      // Playback Session Routes
-@@ -332,6 +340,8 @@ class ApiRouter {
+@@ -336,6 +344,8 @@ class ApiRouter {
      //
      this.router.get('/stats/year/:year', StatsController.middleware.bind(this), StatsController.getAdminStatsForYear.bind(this))
      this.router.get('/stats/server', StatsController.middleware.bind(this), StatsController.getServerStats.bind(this))
@@ -10274,7 +10282,7 @@ index 30ac1ff1..5fb166fb 100644
    }
  
 diff --git a/server/scanner/Scanner.js b/server/scanner/Scanner.js
-index af440598..cb5877e1 100644
+index 151c83e3..04f32f37 100644
 --- a/server/scanner/Scanner.js
 +++ b/server/scanner/Scanner.js
 @@ -22,11 +22,68 @@ const TaskManager = require('../managers/TaskManager')
@@ -10443,7 +10451,7 @@ index af440598..cb5877e1 100644
        if (!Array.isArray(matchData.author)) {
          matchData.author = matchData.author
            .split(',')
-@@ -289,9 +361,9 @@ class Scanner {
+@@ -294,9 +366,9 @@ class Scanner {
        }
      }
  
@@ -10455,7 +10463,7 @@ index af440598..cb5877e1 100644
        if (!Array.isArray(matchData.series)) matchData.series = [{ series: matchData.series, sequence: matchData.sequence }]
        const seriesIdsRemoved = []
        for (const seriesMatchItem of matchData.series) {
-@@ -432,22 +504,29 @@ class Scanner {
+@@ -457,22 +529,29 @@ class Scanner {
     * @param {LibraryScan} libraryScan
     * @returns {Promise<boolean>} false if scan canceled
     */
@@ -10489,7 +10497,7 @@ index af440598..cb5877e1 100644
        if (result.warning) {
          Logger.warn(`[Scanner] matchLibraryItems: Match warning ${result.warning} for library item "${libraryItem.media.title}"`)
        } else if (result.updated) {
-@@ -468,8 +547,9 @@ class Scanner {
+@@ -493,8 +572,9 @@ class Scanner {
     *
     * @param {import('../routers/ApiRouter')} apiRouterCtx
     * @param {import('../models/Library')} library
@@ -10500,7 +10508,7 @@ index af440598..cb5877e1 100644
      if (library.mediaType === 'podcast') {
        Logger.error(`[Scanner] matchLibraryItems: Match all not supported for podcasts yet`)
        return
-@@ -508,7 +588,7 @@ class Scanner {
+@@ -533,7 +613,7 @@ class Scanner {
        offset += limit
        hasMoreChunks = libraryItems.length === limit
  
