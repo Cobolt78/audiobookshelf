@@ -271,6 +271,10 @@ class SocketAuthority {
    * @param {string} token JWT
    */
   async authenticateSocket(socket, token) {
+    if (this.Server?.securityManager?.isSocketBanned(socket)) {
+      return socket.emit('auth_failed', { message: 'Invalid token' })
+    }
+
     // we don't use passport to authenticate the jwt we get over the socket connection.
     // it's easier to directly verify/decode it.
     const token_data = TokenManager.validateAccessToken(token)

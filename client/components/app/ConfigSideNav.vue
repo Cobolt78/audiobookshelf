@@ -86,6 +86,11 @@ export default {
           path: '/config/bandwidth'
         },
         {
+          id: 'config-security',
+          title: 'Security',
+          path: '/config/security'
+        },
+        {
           id: 'config-backups',
           title: this.$strings.HeaderBackups,
           path: '/config/backups'

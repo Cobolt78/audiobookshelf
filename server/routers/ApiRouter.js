@@ -36,6 +36,7 @@ const MiscController = require('../controllers/MiscController')
 const ShareController = require('../controllers/ShareController')
 const StatsController = require('../controllers/StatsController')
 const ApiKeyController = require('../controllers/ApiKeyController')
+const SecurityController = require('../controllers/SecurityController')
 
 class ApiRouter {
   constructor(Server) {
@@ -346,6 +347,16 @@ class ApiRouter {
     this.router.get('/stats/server', StatsController.middleware.bind(this), StatsController.getServerStats.bind(this))
     this.router.get('/stats/bandwidth', StatsController.middleware.bind(this), StatsController.getBandwidthStats.bind(this))
     this.router.delete('/stats/bandwidth', StatsController.middleware.bind(this), StatsController.clearBandwidthStats.bind(this))
+
+    //
+    // Security Routes (Admin and up)
+    //
+    this.router.get('/security/overview', SecurityController.middleware.bind(this), SecurityController.getOverview.bind(this))
+    this.router.patch('/security/settings', SecurityController.middleware.bind(this), SecurityController.updateSettings.bind(this))
+    this.router.post('/security/bans', SecurityController.middleware.bind(this), SecurityController.banIp.bind(this))
+    this.router.delete('/security/bans/:ip', SecurityController.middleware.bind(this), SecurityController.unbanIp.bind(this))
+    this.router.delete('/security/events', SecurityController.middleware.bind(this), SecurityController.clearEvents.bind(this))
+    this.router.post('/security/gotify/test', SecurityController.middleware.bind(this), SecurityController.testGotify.bind(this))
 
     //
     // API Key Routes

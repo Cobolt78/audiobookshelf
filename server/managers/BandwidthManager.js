@@ -4,7 +4,7 @@ const { Op } = require('sequelize')
 const Database = require('../Database')
 const Logger = require('../Logger')
 const dateAndTime = require('../libs/dateAndTime')
-const requestIp = require('../libs/requestIp')
+const { getRealClientIp } = require('../utils/clientIp')
 
 /**
  * Match IPv4 address against an IP or CIDR block (e.g. "192.168.1.0/24")
@@ -595,7 +595,7 @@ class BandwidthManager {
     let recorded = false
 
     // Identify client IP and determine if local network or internet
-    const clientIp = requestIp.getClientIp(req)
+    const clientIp = getRealClientIp(req)
     const isLocal = this.isLocalIp(clientIp)
 
     const onResponseEnd = async () => {

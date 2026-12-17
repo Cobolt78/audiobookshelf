@@ -4,7 +4,7 @@ const Database = require('../Database')
 const Logger = require('../Logger')
 
 const bcrypt = require('../libs/bcryptjs')
-const requestIp = require('../libs/requestIp')
+const { getRealClientIp } = require('../utils/clientIp')
 
 /**
  * Local authentication strategy using username/password
@@ -77,7 +77,8 @@ class LocalAuthStrategy {
         return
       }
       // approve login
-      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
+      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${getRealClientIp(req)}`)
+      global.Server?.securityManager?.recordSuccessfulLogin(req, user)?.catch?.(() => {})
 
       done(null, user)
       return
@@ -91,7 +92,8 @@ class LocalAuthStrategy {
     const compare = await bcrypt.compare(password, user.pash)
     if (compare) {
       // approve login
-      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
+      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${getRealClientIp(req)}`)
+      global.Server?.securityManager?.recordSuccessfulLogin(req, user)?.catch?.(() => {})
 
       done(null, user)
       return
@@ -110,7 +112,8 @@ class LocalAuthStrategy {
    */
   logFailedLoginAttempt(req, username, message) {
     if (!req || !username || !message) return
-    Logger.error(`[LocalAuth] Failed login attempt for username "${username}" from ip ${requestIp.getClientIp(req)} (${message})`)
+    Logger.error(`[LocalAuth] Failed login attempt for username "${username}" from ip ${getRealClientIp(req)} (${message})`)
+    global.Server?.securityManager?.recordFailedLogin(req, username, message)?.catch?.(() => {})
   }
 
   /**

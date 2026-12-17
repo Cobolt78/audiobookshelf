@@ -428,7 +428,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/components/app/BookShelfCategorized.vue` | Interactive shelf header clicks, discover re-roll, search heading navigation, and encoded filter routing |
 | `client/components/app/BookShelfRow.vue` | Interactive shelf header clicks, search heading navigation, placards, and discover refresh button |
 | `client/components/app/BookShelfToolbar.vue` | Audible scan progress bar/menu and Series 3-dots actions (Quick Match, Selective Match, Quick Embed, Re-Scan, Download) |
-| `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
+| `client/components/app/ConfigSideNav.vue` | Sidebar navigation links to Bandwidth Stats and Security |
 | `client/components/app/LazyBookshelf.vue` | Bottom slot on `series-books` page for external series tracking panel |
 | `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 | `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
@@ -443,8 +443,9 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/components/tables/library/LibraryItem.vue` | Context menu triggers for Match Books (Select Fields) and Audible quick & full scan |
 | `client/components/widgets/SeriesProviderEntries.vue` | Series upcoming releases and missing books cards with Audible links |
 | `client/layouts/default.vue` | Mounts `BatchSelectiveMatchModal` globally |
-| `client/pages/config.vue` | Route title mapper & full-width layout for bandwidth dashboard |
+| `client/pages/config.vue` | Route title mapper & full-width layout for bandwidth and security dashboards |
 | `client/pages/config/bandwidth.vue` | Responsive Bandwidth Stats dashboard with 48h SVG waveform, 24h hourly breakdown, item breakdown, and date filters |
+| `client/pages/config/security.vue` | Admin Security & Brute-Force Protection dashboard with live client IP diagnostics, active bans, Gotify alerts, and event log |
 | `client/pages/config/index.vue` | Bandwidth tracking toggle and custom local LAN subnets/IPs input in Settings > General |
 | `client/pages/config/users/_id/index.vue` | Data transferred stat on user profile card |
 | `client/pages/library/_library/bookshelf/_id.vue` | Enables `watchQuery: true` so shelf query/filter transitions trigger `asyncData` refreshes |
@@ -456,15 +457,21 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/strings/en-us.json` | English string localizations for scan actions, selective match, series badges, and tooltips |
 | `server/scanner/Scanner.js` | Quick match item update path, selective field matching, ASIN/ISBN skip override, and reconciliation hook |
 | `test/server/scanner/SelectiveMatch.test.js` | Automated unit tests for selective field matching, strict ignore, and ASIN/ISBN skip override |
-| `server/Database.js` | Registered Bandwidth and SeriesProviderEntry models, schema sync, and idempotent column verification |
-| `server/Server.js` | Global middleware hook and shutdown flush for BandwidthManager |
+| `server/Auth.js` | Pre-limiter silent ban guard middleware on `/login` and `/auth/refresh` |
+| `server/Database.js` | Registered Bandwidth, SeriesProviderEntry, SecurityBan, and SecurityEvent models, schema sync, and idempotent column verification |
+| `server/Server.js` | Global real-IP context middleware, `/api` silent ban guard, bandwidth middleware, and shutdown flush |
+| `server/SocketAuthority.js` | Socket.IO `auth` silent ban check for banned real client IPs |
+| `server/auth/LocalAuthStrategy.js` | Spoof-proof real IP logging and SecurityManager failed/successful login hooks |
+| `server/auth/TokenManager.js` | Spoof-proof real client IP recording for created sessions |
 | `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, uncapped category search, and tag access filtering |
 | `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
+| `server/controllers/SecurityController.js` | Admin-only REST controller for security overview, settings, manual ban/unban, event clearing, and Gotify test alerts |
 | `server/controllers/SeriesController.js` | Series detail response extended with provider tracking data |
 | `server/controllers/StatsController.js` | REST controller methods for bandwidth stats with trafficType and date params |
 | `server/managers/ApiCacheManager.js` | Bypasses response cache when `refreshDiscover` query parameter is set |
-| `server/managers/BandwidthManager.js` | In-memory buffering, request categorization, 10m/hourly buckets, auto-pruning, public WAN IP detection, and CIDR evaluation |
+| `server/managers/BandwidthManager.js` | In-memory buffering, request categorization, 10m/hourly buckets, auto-pruning, public WAN IP detection, CIDR evaluation, and spoof-proof real IP resolution |
 | `server/managers/CronManager.js` | Scheduled cron job for automated Audible series scraper sync |
+| `server/managers/SecurityManager.js` | Sliding-window brute-force detection, persistent 60m silent bans, admin IP tracking, and Gotify push alerting |
 | `server/managers/SeriesProviderManager.js` | Background scan execution, quick scan delta logic, iTunes fallback, real-time book reconciliation, rate limiting, and WebSocket events |
 | `server/migrations/v2.37.1-create-series-provider-entries.js` | Sequelize database migration creating `seriesProviderEntries` table |
 | `server/migrations/v2.37.3-add-author-narrator-to-series-provider-entries.js` | Sequelize migration adding author and narrator columns to `seriesProviderEntries` |
@@ -476,16 +483,19 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
 | `server/models/LibraryItem.js` | Added `upcoming-series` personalized home shelf (`getSeriesWithUpcomingReleases`) |
 | `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
+| `server/models/SecurityBan.js` | Sequelize model and table definition for persistent IP bans |
+| `server/models/SecurityEvent.js` | Sequelize model and table definition for security audit & brute-force events |
 | `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 | `server/models/User.js` | Added `isTagAccessible` helper for filtering inaccessible tag names |
-| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
+| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking`, `bandwidthLocalSubnets`, and `security*` brute-force/Gotify settings (secret token stripped from browser JSON) |
 | `server/objects/DailyLog.js` | 5,000-entry in-memory log cap and 10 MB tail-streaming startup loader |
 | `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
 | `server/providers/Audible.js` | Audible series catalog scraper, strict author/series validation, contributor parsing, hierarchy parser, and release categorization |
 | `server/providers/iTunes.js` | iTunes audiobook series scraper, anti-false-positive author & series matching, ownership filtering, and rate pacing |
-| `server/routers/ApiRouter.js` | Route definitions for `/stats/bandwidth` and series-provider endpoints |
+| `server/routers/ApiRouter.js` | Route definitions for `/stats/bandwidth`, `/security/*`, and series-provider endpoints |
 | `server/scanner/BookScanner.js` | Book scan paths with real-time series provider reconciliation hook |
 | `server/scanner/Scanner.js` | Quick match item update path with real-time series provider reconciliation hook |
+| `server/utils/clientIp.js` | Spoof-proof real client IP resolver for Cloudflare + Synology reverse proxy with Cloudflare CIDR verification |
 | `server/utils/queries/authorFilters.js` | Uncapped author search support when `limit=0` |
 | `server/utils/queries/libraryFilters.js` | Series upcoming home shelf feed, category/limit search forwarding, and dual Base64/plain-text decoder |
 | `server/utils/queries/libraryItemsBookFilters.js` | Series discovery filtering, category/limit book search, `tags-one-or-fewer` missing filter, and removed single-item limit |
@@ -494,6 +504,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `test/server/controllers/LibrarySearch.test.js` | Automated unit tests for LibraryController.search limit=0 and category filtering |
 | `test/server/controllers/SeriesProviderEndpoints.test.js` | Automated unit tests for series provider endpoints and completion filters |
 | `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
+| `test/server/managers/SecurityManager.test.js` | Automated unit tests for sliding-window brute-force detection, silent bans, persistence, allowlist, and Gotify alerts |
 | `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
 | `test/server/objects/AudioFile.test.js` | Automated unit tests verifying `AudioFile` `sampleRate` and channel metadata persistence |
 | `test/server/objects/DailyLog.test.js` | Automated unit tests verifying `DailyLog` 5,000-line RAM cap and tail-streaming startup loader |
@@ -501,6 +512,7 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 | `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
 | `test/server/queries/BookTagFilter.test.js` | Automated unit test verifying `missing.tags-one-or-fewer` returns 0/1-tag books and excludes 2+ tags |
+| `test/server/utils/clientIp.test.js` | Automated unit tests for spoof-proof real client IP resolution, Cloudflare CIDR matching, and spoof detection |
 
 ---
 
@@ -521,3 +533,47 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 * `client/store/user.js`
 * `server/models/User.js`
 * `server/controllers/LibraryController.js`
+
+---
+
+## 17. Brute-Force Rate Limiting, Spoof-Proof Real Client IP & Gotify Security Alerts (Phase 1)
+
+### Summary
+* **Problem**: Upstream Audiobookshelf's built-in `RateLimiterFactory` uses a single global bucket (`'local-login'`) with 40 attempts / 10 minutes (creating a global login DoS vector), emits noisy `HTTP 429` + `RateLimit-*` headers, does not track per-IP sliding windows or persist bans, and `server/libs/requestIp` trusts spoofable `X-Client-IP` and left-most `X-Forwarded-For` headers before `CF-Connecting-IP`.
+* **Feature**:
+  1. **Spoof-Proof Real Client IP Resolver (`server/utils/clientIp.js`)**:
+     - Only trusts forwarded headers when the TCP socket peer matches `securityTrustedProxies` (default `127.0.0.1, ::1, 192.168.61.249` for Synology Reverse Proxy).
+     - Verifies Synology's immediate peer IP (`X-Real-IP` / right-most `X-Forwarded-For`) against official Cloudflare IPv4/IPv6 CIDR ranges (bundled + 24-hour refresh) before trusting `CF-Connecting-IP`.
+     - Ignores `X-Client-IP` and left-most `X-Forwarded-For`; detects forged `CF-Connecting-IP` headers from non-Cloudflare peers (`spoofAttempt: true`).
+     - Integrated across `LocalAuthStrategy.js`, `TokenManager.js`, `BandwidthManager.js`, `SocketAuthority.js`, and `SecurityManager.js`.
+  2. **Sliding-Window Brute-Force Protection & Silent IP Bans (`server/managers/SecurityManager.js`, `SecurityBan`, `SecurityEvent`)**:
+     - Tracks failed login attempts per real client IP in a 15-minute sliding window; reaching 6 failures triggers a persistent 60-minute silent IP ban stored in `securityBans` (survives server restarts) and resets on successful login from an unbanned IP.
+     - Pre-limiter guards on `POST /login` (randomized 40–120ms delay + indistinguishable `401 Unauthorized` with zero `RateLimit-*`/`Retry-After` headers), `POST /auth/refresh`, `/api/*`, and Socket.IO `auth`.
+     - Default ban-exempt allowlist: `192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16` (still logs and can alert).
+     - Automatic 30-day / 10,000-row retention pruning for `securityEvents`.
+  3. **Gotify Push Alerting (`http://192.168.61.225:8888`)**:
+     - Configurable Markdown Gotify alerts with cooldown deduplication for: IP bans, early warnings (default 3 failures or any failed attempt targeting `root`/admin), direct-origin bypass / spoofed `CF-Connecting-IP` headers, and admin logins from a brand-new IP (seeded from existing sessions on startup).
+     - `securityGotifyToken` is stored in `ServerSettings` and stripped from `toJSONForBrowser()` and admin API responses (`hasGotifyToken`).
+  4. **Admin Security Dashboard (`/config/security` & `server/controllers/SecurityController.js`)**:
+     - Displays detected real-IP diagnostics, 24h KPIs, active bans table with live expiry countdown + manual ban/unban, brute-force & proxy configuration, Gotify alert configuration + "Send Test Alert" button, and filterable security event logs.
+
+### Modified / New Files:
+* `server/utils/clientIp.js`
+* `server/models/SecurityBan.js`
+* `server/models/SecurityEvent.js`
+* `server/managers/SecurityManager.js`
+* `server/controllers/SecurityController.js`
+* `server/objects/settings/ServerSettings.js`
+* `server/Database.js`
+* `server/Server.js`
+* `server/Auth.js`
+* `server/auth/LocalAuthStrategy.js`
+* `server/auth/TokenManager.js`
+* `server/managers/BandwidthManager.js`
+* `server/SocketAuthority.js`
+* `server/routers/ApiRouter.js`
+* `client/pages/config/security.vue`
+* `client/components/app/ConfigSideNav.vue`
+* `client/pages/config.vue`
+* `test/server/utils/clientIp.test.js`
+* `test/server/managers/SecurityManager.test.js`

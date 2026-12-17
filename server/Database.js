@@ -182,6 +182,16 @@ class Database {
     return this.models.bandwidthTimeStat
   }
 
+  /** @type {typeof import('./models/SecurityBan')} */
+  get securityBanModel() {
+    return this.models.securityBan
+  }
+
+  /** @type {typeof import('./models/SecurityEvent')} */
+  get securityEventModel() {
+    return this.models.securityEvent
+  }
+
   /**
    * Check if db file exists
    * @returns {boolean}
@@ -371,6 +381,8 @@ class Database {
     require('./models/BandwidthItemStat').init(this.sequelize)
     require('./models/BandwidthHourlyStat').init(this.sequelize)
     require('./models/BandwidthTimeStat').init(this.sequelize)
+    require('./models/SecurityBan').init(this.sequelize)
+    require('./models/SecurityEvent').init(this.sequelize)
 
     return this.sequelize.sync({ force, alter: false })
   }

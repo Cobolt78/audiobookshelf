@@ -84,6 +84,24 @@ class ServerSettings {
     this.enableBandwidthTracking = true
     this.bandwidthLocalSubnets = ''
 
+    // Security / Brute-force protection & Gotify alerts
+    this.securityEnabled = true
+    this.securityMaxFailedAttempts = 6
+    this.securityWindowMinutes = 15
+    this.securityBanDurationMinutes = 60
+    this.securityTrustedProxies = '127.0.0.1, ::1, 192.168.61.249'
+    this.securityAllowlistIps = '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16'
+    this.securityVerifyCloudflareIp = true
+    this.securityGotifyUrl = 'http://192.168.61.225:8888'
+    this.securityGotifyToken = ''
+    this.securityNotifyOnBan = true
+    this.securityNotifyOnWarning = true
+    this.securityWarningThreshold = 3
+    this.securityNotifyOnAdminFailure = true
+    this.securityNotifyOnAdminNewIp = true
+    this.securityNotifyOnSpoofAttempt = true
+    this.securityEventRetentionDays = 30
+
     this.logLevel = Logger.logLevel
 
     this.version = packageJson.version
@@ -153,6 +171,23 @@ class ServerSettings {
     this.allowedOrigins = settings.allowedOrigins || []
     this.enableBandwidthTracking = settings.enableBandwidthTracking !== undefined ? !!settings.enableBandwidthTracking : true
     this.bandwidthLocalSubnets = typeof settings.bandwidthLocalSubnets === 'string' ? settings.bandwidthLocalSubnets.trim() : ''
+
+    this.securityEnabled = settings.securityEnabled !== undefined ? !!settings.securityEnabled : true
+    this.securityMaxFailedAttempts = Number(settings.securityMaxFailedAttempts) > 0 ? Number(settings.securityMaxFailedAttempts) : 6
+    this.securityWindowMinutes = Number(settings.securityWindowMinutes) > 0 ? Number(settings.securityWindowMinutes) : 15
+    this.securityBanDurationMinutes = Number(settings.securityBanDurationMinutes) > 0 ? Number(settings.securityBanDurationMinutes) : 60
+    this.securityTrustedProxies = typeof settings.securityTrustedProxies === 'string' ? settings.securityTrustedProxies.trim() : '127.0.0.1, ::1, 192.168.61.249'
+    this.securityAllowlistIps = typeof settings.securityAllowlistIps === 'string' ? settings.securityAllowlistIps.trim() : '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16'
+    this.securityVerifyCloudflareIp = settings.securityVerifyCloudflareIp !== undefined ? !!settings.securityVerifyCloudflareIp : true
+    this.securityGotifyUrl = typeof settings.securityGotifyUrl === 'string' ? settings.securityGotifyUrl.trim() : 'http://192.168.61.225:8888'
+    this.securityGotifyToken = typeof settings.securityGotifyToken === 'string' ? settings.securityGotifyToken.trim() : ''
+    this.securityNotifyOnBan = settings.securityNotifyOnBan !== undefined ? !!settings.securityNotifyOnBan : true
+    this.securityNotifyOnWarning = settings.securityNotifyOnWarning !== undefined ? !!settings.securityNotifyOnWarning : true
+    this.securityWarningThreshold = Number(settings.securityWarningThreshold) > 0 ? Number(settings.securityWarningThreshold) : 3
+    this.securityNotifyOnAdminFailure = settings.securityNotifyOnAdminFailure !== undefined ? !!settings.securityNotifyOnAdminFailure : true
+    this.securityNotifyOnAdminNewIp = settings.securityNotifyOnAdminNewIp !== undefined ? !!settings.securityNotifyOnAdminNewIp : true
+    this.securityNotifyOnSpoofAttempt = settings.securityNotifyOnSpoofAttempt !== undefined ? !!settings.securityNotifyOnSpoofAttempt : true
+    this.securityEventRetentionDays = Number(settings.securityEventRetentionDays) > 0 ? Number(settings.securityEventRetentionDays) : 30
     this.logLevel = settings.logLevel || Logger.logLevel
     this.version = settings.version || null
     this.buildNumber = settings.buildNumber || 0 // Added v2.4.5
@@ -267,6 +302,22 @@ class ServerSettings {
       allowedOrigins: this.allowedOrigins,
       enableBandwidthTracking: this.enableBandwidthTracking,
       bandwidthLocalSubnets: this.bandwidthLocalSubnets,
+      securityEnabled: this.securityEnabled,
+      securityMaxFailedAttempts: this.securityMaxFailedAttempts,
+      securityWindowMinutes: this.securityWindowMinutes,
+      securityBanDurationMinutes: this.securityBanDurationMinutes,
+      securityTrustedProxies: this.securityTrustedProxies,
+      securityAllowlistIps: this.securityAllowlistIps,
+      securityVerifyCloudflareIp: this.securityVerifyCloudflareIp,
+      securityGotifyUrl: this.securityGotifyUrl,
+      securityGotifyToken: this.securityGotifyToken, // Do not return to client
+      securityNotifyOnBan: this.securityNotifyOnBan,
+      securityNotifyOnWarning: this.securityNotifyOnWarning,
+      securityWarningThreshold: this.securityWarningThreshold,
+      securityNotifyOnAdminFailure: this.securityNotifyOnAdminFailure,
+      securityNotifyOnAdminNewIp: this.securityNotifyOnAdminNewIp,
+      securityNotifyOnSpoofAttempt: this.securityNotifyOnSpoofAttempt,
+      securityEventRetentionDays: this.securityEventRetentionDays,
       logLevel: this.logLevel,
       version: this.version,
       buildNumber: this.buildNumber,
@@ -307,6 +358,7 @@ class ServerSettings {
   toJSONForBrowser() {
     const json = this.toJSON()
     delete json.tokenSecret
+    delete json.securityGotifyToken
     delete json.authOpenIDClientID
     delete json.authOpenIDClientSecret
     delete json.authOpenIDMobileRedirectURIs
@@ -314,6 +366,27 @@ class ServerSettings {
     delete json.authOpenIDAdvancedPermsClaim
     json.timeZone = ServerSettings.getHostTimeZone()
     return json
+  }
+
+  get securitySettingsForAdmin() {
+    return {
+      securityEnabled: this.securityEnabled,
+      securityMaxFailedAttempts: this.securityMaxFailedAttempts,
+      securityWindowMinutes: this.securityWindowMinutes,
+      securityBanDurationMinutes: this.securityBanDurationMinutes,
+      securityTrustedProxies: this.securityTrustedProxies,
+      securityAllowlistIps: this.securityAllowlistIps,
+      securityVerifyCloudflareIp: this.securityVerifyCloudflareIp,
+      securityGotifyUrl: this.securityGotifyUrl,
+      hasGotifyToken: Boolean(this.securityGotifyToken),
+      securityNotifyOnBan: this.securityNotifyOnBan,
+      securityNotifyOnWarning: this.securityNotifyOnWarning,
+      securityWarningThreshold: this.securityWarningThreshold,
+      securityNotifyOnAdminFailure: this.securityNotifyOnAdminFailure,
+      securityNotifyOnAdminNewIp: this.securityNotifyOnAdminNewIp,
+      securityNotifyOnSpoofAttempt: this.securityNotifyOnSpoofAttempt,
+      securityEventRetentionDays: this.securityEventRetentionDays
+    }
   }
 
   get supportedAuthMethods() {

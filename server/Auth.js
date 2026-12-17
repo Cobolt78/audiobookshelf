@@ -312,6 +312,20 @@ class Auth {
     return userResponse
   }
 
+  securityLoginGuard(req, res, next) {
+    if (global.Server?.securityManager) {
+      return global.Server.securityManager.loginBanGuardMiddleware(req, res, next)
+    }
+    next()
+  }
+
+  securityRefreshGuard(req, res, next) {
+    if (global.Server?.securityManager) {
+      return global.Server.securityManager.refreshBanGuardMiddleware(req, res, next)
+    }
+    next()
+  }
+
   // #region Auth routes
   /**
    * Creates all (express) routes required for authentication.
@@ -320,7 +334,7 @@ class Auth {
    */
   async initAuthRoutes(router) {
     // Local strategy login route (takes username and password)
-    router.post('/login', this.authRateLimiter, passport.authenticate('local'), async (req, res) => {
+    router.post('/login', this.securityLoginGuard.bind(this), this.authRateLimiter, passport.authenticate('local'), async (req, res) => {
       // Check if mobile app wants refresh token in response
       const returnTokens = req.headers['x-return-tokens'] === 'true'
 
@@ -329,7 +343,7 @@ class Auth {
     })
 
     // Refresh token route
-    router.post('/auth/refresh', async (req, res) => {
+    router.post('/auth/refresh', this.securityRefreshGuard.bind(this), async (req, res) => {
       let refreshToken = req.cookies.refresh_token
 
       // If x-refresh-token header is present, use it instead of the cookie

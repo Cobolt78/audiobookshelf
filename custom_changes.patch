@@ -1,9 +1,9 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..bcdaa247
+index 00000000..6be7f12d
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,579 @@
 +# Audiobookshelf Custom Modifications (`v2.39.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
@@ -434,7 +434,7 @@ index 00000000..bcdaa247
 +| `client/components/app/BookShelfCategorized.vue` | Interactive shelf header clicks, discover re-roll, search heading navigation, and encoded filter routing |
 +| `client/components/app/BookShelfRow.vue` | Interactive shelf header clicks, search heading navigation, placards, and discover refresh button |
 +| `client/components/app/BookShelfToolbar.vue` | Audible scan progress bar/menu and Series 3-dots actions (Quick Match, Selective Match, Quick Embed, Re-Scan, Download) |
-+| `client/components/app/ConfigSideNav.vue` | Sidebar navigation link to Bandwidth Stats |
++| `client/components/app/ConfigSideNav.vue` | Sidebar navigation links to Bandwidth Stats and Security |
 +| `client/components/app/LazyBookshelf.vue` | Bottom slot on `series-books` page for external series tracking panel |
 +| `client/components/cards/LazySeriesCard.vue` | Series read badges (X/Y Read), missing books count, and upcoming release indicators |
 +| `client/components/cards/LazyPlaylistCard.vue` | Playlist cover item count badge in top-right corner with faded dark background |
@@ -449,8 +449,9 @@ index 00000000..bcdaa247
 +| `client/components/tables/library/LibraryItem.vue` | Context menu triggers for Match Books (Select Fields) and Audible quick & full scan |
 +| `client/components/widgets/SeriesProviderEntries.vue` | Series upcoming releases and missing books cards with Audible links |
 +| `client/layouts/default.vue` | Mounts `BatchSelectiveMatchModal` globally |
-+| `client/pages/config.vue` | Route title mapper & full-width layout for bandwidth dashboard |
++| `client/pages/config.vue` | Route title mapper & full-width layout for bandwidth and security dashboards |
 +| `client/pages/config/bandwidth.vue` | Responsive Bandwidth Stats dashboard with 48h SVG waveform, 24h hourly breakdown, item breakdown, and date filters |
++| `client/pages/config/security.vue` | Admin Security & Brute-Force Protection dashboard with live client IP diagnostics, active bans, Gotify alerts, and event log |
 +| `client/pages/config/index.vue` | Bandwidth tracking toggle and custom local LAN subnets/IPs input in Settings > General |
 +| `client/pages/config/users/_id/index.vue` | Data transferred stat on user profile card |
 +| `client/pages/library/_library/bookshelf/_id.vue` | Enables `watchQuery: true` so shelf query/filter transitions trigger `asyncData` refreshes |
@@ -462,15 +463,21 @@ index 00000000..bcdaa247
 +| `client/strings/en-us.json` | English string localizations for scan actions, selective match, series badges, and tooltips |
 +| `server/scanner/Scanner.js` | Quick match item update path, selective field matching, ASIN/ISBN skip override, and reconciliation hook |
 +| `test/server/scanner/SelectiveMatch.test.js` | Automated unit tests for selective field matching, strict ignore, and ASIN/ISBN skip override |
-+| `server/Database.js` | Registered Bandwidth and SeriesProviderEntry models, schema sync, and idempotent column verification |
-+| `server/Server.js` | Global middleware hook and shutdown flush for BandwidthManager |
++| `server/Auth.js` | Pre-limiter silent ban guard middleware on `/login` and `/auth/refresh` |
++| `server/Database.js` | Registered Bandwidth, SeriesProviderEntry, SecurityBan, and SecurityEvent models, schema sync, and idempotent column verification |
++| `server/Server.js` | Global real-IP context middleware, `/api` silent ban guard, bandwidth middleware, and shutdown flush |
++| `server/SocketAuthority.js` | Socket.IO `auth` silent ban check for banned real client IPs |
++| `server/auth/LocalAuthStrategy.js` | Spoof-proof real IP logging and SecurityManager failed/successful login hooks |
++| `server/auth/TokenManager.js` | Spoof-proof real client IP recording for created sessions |
 +| `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, uncapped category search, and tag access filtering |
 +| `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
++| `server/controllers/SecurityController.js` | Admin-only REST controller for security overview, settings, manual ban/unban, event clearing, and Gotify test alerts |
 +| `server/controllers/SeriesController.js` | Series detail response extended with provider tracking data |
 +| `server/controllers/StatsController.js` | REST controller methods for bandwidth stats with trafficType and date params |
 +| `server/managers/ApiCacheManager.js` | Bypasses response cache when `refreshDiscover` query parameter is set |
-+| `server/managers/BandwidthManager.js` | In-memory buffering, request categorization, 10m/hourly buckets, auto-pruning, public WAN IP detection, and CIDR evaluation |
++| `server/managers/BandwidthManager.js` | In-memory buffering, request categorization, 10m/hourly buckets, auto-pruning, public WAN IP detection, CIDR evaluation, and spoof-proof real IP resolution |
 +| `server/managers/CronManager.js` | Scheduled cron job for automated Audible series scraper sync |
++| `server/managers/SecurityManager.js` | Sliding-window brute-force detection, persistent 60m silent bans, admin IP tracking, and Gotify push alerting |
 +| `server/managers/SeriesProviderManager.js` | Background scan execution, quick scan delta logic, iTunes fallback, real-time book reconciliation, rate limiting, and WebSocket events |
 +| `server/migrations/v2.37.1-create-series-provider-entries.js` | Sequelize database migration creating `seriesProviderEntries` table |
 +| `server/migrations/v2.37.3-add-author-narrator-to-series-provider-entries.js` | Sequelize migration adding author and narrator columns to `seriesProviderEntries` |
@@ -482,16 +489,19 @@ index 00000000..bcdaa247
 +| `server/models/Library.js` | Added `seriesScraperSchedule` and `seriesScraperLastScan` settings |
 +| `server/models/LibraryItem.js` | Added `upcoming-series` personalized home shelf (`getSeriesWithUpcomingReleases`) |
 +| `server/models/Playlist.js` | Added `toOldJSONMinified()` and optional minification parameter to `getOldPlaylistsForUserAndLibrary` |
++| `server/models/SecurityBan.js` | Sequelize model and table definition for persistent IP bans |
++| `server/models/SecurityEvent.js` | Sequelize model and table definition for security audit & brute-force events |
 +| `server/models/SeriesProviderEntry.js` | Model definition for upcoming and missing series entries with author and narrator fields |
 +| `server/models/User.js` | Added `isTagAccessible` helper for filtering inaccessible tag names |
-+| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking` and `bandwidthLocalSubnets` settings |
++| `server/objects/settings/ServerSettings.js` | `enableBandwidthTracking`, `bandwidthLocalSubnets`, and `security*` brute-force/Gotify settings (secret token stripped from browser JSON) |
 +| `server/objects/DailyLog.js` | 5,000-entry in-memory log cap and 10 MB tail-streaming startup loader |
 +| `server/objects/files/AudioFile.js` | Persist and sync `sampleRate` from `MediaProbeData` |
 +| `server/providers/Audible.js` | Audible series catalog scraper, strict author/series validation, contributor parsing, hierarchy parser, and release categorization |
 +| `server/providers/iTunes.js` | iTunes audiobook series scraper, anti-false-positive author & series matching, ownership filtering, and rate pacing |
-+| `server/routers/ApiRouter.js` | Route definitions for `/stats/bandwidth` and series-provider endpoints |
++| `server/routers/ApiRouter.js` | Route definitions for `/stats/bandwidth`, `/security/*`, and series-provider endpoints |
 +| `server/scanner/BookScanner.js` | Book scan paths with real-time series provider reconciliation hook |
 +| `server/scanner/Scanner.js` | Quick match item update path with real-time series provider reconciliation hook |
++| `server/utils/clientIp.js` | Spoof-proof real client IP resolver for Cloudflare + Synology reverse proxy with Cloudflare CIDR verification |
 +| `server/utils/queries/authorFilters.js` | Uncapped author search support when `limit=0` |
 +| `server/utils/queries/libraryFilters.js` | Series upcoming home shelf feed, category/limit search forwarding, and dual Base64/plain-text decoder |
 +| `server/utils/queries/libraryItemsBookFilters.js` | Series discovery filtering, category/limit book search, `tags-one-or-fewer` missing filter, and removed single-item limit |
@@ -500,6 +510,7 @@ index 00000000..bcdaa247
 +| `test/server/controllers/LibrarySearch.test.js` | Automated unit tests for LibraryController.search limit=0 and category filtering |
 +| `test/server/controllers/SeriesProviderEndpoints.test.js` | Automated unit tests for series provider endpoints and completion filters |
 +| `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
++| `test/server/managers/SecurityManager.test.js` | Automated unit tests for sliding-window brute-force detection, silent bans, persistence, allowlist, and Gotify alerts |
 +| `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
 +| `test/server/objects/AudioFile.test.js` | Automated unit tests verifying `AudioFile` `sampleRate` and channel metadata persistence |
 +| `test/server/objects/DailyLog.test.js` | Automated unit tests verifying `DailyLog` 5,000-line RAM cap and tail-streaming startup loader |
@@ -507,6 +518,7 @@ index 00000000..bcdaa247
 +| `test/server/providers/Audible.test.js` | Automated unit tests for Audible series catalog and contributor parsing |
 +| `test/server/providers/iTunes.test.js` | Automated unit tests for iTunes series scraper, anti-false-positive filtering, and position parsing |
 +| `test/server/queries/BookTagFilter.test.js` | Automated unit test verifying `missing.tags-one-or-fewer` returns 0/1-tag books and excludes 2+ tags |
++| `test/server/utils/clientIp.test.js` | Automated unit tests for spoof-proof real client IP resolution, Cloudflare CIDR matching, and spoof detection |
 +
 +---
 +
@@ -527,6 +539,50 @@ index 00000000..bcdaa247
 +* `client/store/user.js`
 +* `server/models/User.js`
 +* `server/controllers/LibraryController.js`
++
++---
++
++## 17. Brute-Force Rate Limiting, Spoof-Proof Real Client IP & Gotify Security Alerts (Phase 1)
++
++### Summary
++* **Problem**: Upstream Audiobookshelf's built-in `RateLimiterFactory` uses a single global bucket (`'local-login'`) with 40 attempts / 10 minutes (creating a global login DoS vector), emits noisy `HTTP 429` + `RateLimit-*` headers, does not track per-IP sliding windows or persist bans, and `server/libs/requestIp` trusts spoofable `X-Client-IP` and left-most `X-Forwarded-For` headers before `CF-Connecting-IP`.
++* **Feature**:
++  1. **Spoof-Proof Real Client IP Resolver (`server/utils/clientIp.js`)**:
++     - Only trusts forwarded headers when the TCP socket peer matches `securityTrustedProxies` (default `127.0.0.1, ::1, 192.168.61.249` for Synology Reverse Proxy).
++     - Verifies Synology's immediate peer IP (`X-Real-IP` / right-most `X-Forwarded-For`) against official Cloudflare IPv4/IPv6 CIDR ranges (bundled + 24-hour refresh) before trusting `CF-Connecting-IP`.
++     - Ignores `X-Client-IP` and left-most `X-Forwarded-For`; detects forged `CF-Connecting-IP` headers from non-Cloudflare peers (`spoofAttempt: true`).
++     - Integrated across `LocalAuthStrategy.js`, `TokenManager.js`, `BandwidthManager.js`, `SocketAuthority.js`, and `SecurityManager.js`.
++  2. **Sliding-Window Brute-Force Protection & Silent IP Bans (`server/managers/SecurityManager.js`, `SecurityBan`, `SecurityEvent`)**:
++     - Tracks failed login attempts per real client IP in a 15-minute sliding window; reaching 6 failures triggers a persistent 60-minute silent IP ban stored in `securityBans` (survives server restarts) and resets on successful login from an unbanned IP.
++     - Pre-limiter guards on `POST /login` (randomized 40–120ms delay + indistinguishable `401 Unauthorized` with zero `RateLimit-*`/`Retry-After` headers), `POST /auth/refresh`, `/api/*`, and Socket.IO `auth`.
++     - Default ban-exempt allowlist: `192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16` (still logs and can alert).
++     - Automatic 30-day / 10,000-row retention pruning for `securityEvents`.
++  3. **Gotify Push Alerting (`http://192.168.61.225:8888`)**:
++     - Configurable Markdown Gotify alerts with cooldown deduplication for: IP bans, early warnings (default 3 failures or any failed attempt targeting `root`/admin), direct-origin bypass / spoofed `CF-Connecting-IP` headers, and admin logins from a brand-new IP (seeded from existing sessions on startup).
++     - `securityGotifyToken` is stored in `ServerSettings` and stripped from `toJSONForBrowser()` and admin API responses (`hasGotifyToken`).
++  4. **Admin Security Dashboard (`/config/security` & `server/controllers/SecurityController.js`)**:
++     - Displays detected real-IP diagnostics, 24h KPIs, active bans table with live expiry countdown + manual ban/unban, brute-force & proxy configuration, Gotify alert configuration + "Send Test Alert" button, and filterable security event logs.
++
++### Modified / New Files:
++* `server/utils/clientIp.js`
++* `server/models/SecurityBan.js`
++* `server/models/SecurityEvent.js`
++* `server/managers/SecurityManager.js`
++* `server/controllers/SecurityController.js`
++* `server/objects/settings/ServerSettings.js`
++* `server/Database.js`
++* `server/Server.js`
++* `server/Auth.js`
++* `server/auth/LocalAuthStrategy.js`
++* `server/auth/TokenManager.js`
++* `server/managers/BandwidthManager.js`
++* `server/SocketAuthority.js`
++* `server/routers/ApiRouter.js`
++* `client/pages/config/security.vue`
++* `client/components/app/ConfigSideNav.vue`
++* `client/pages/config.vue`
++* `test/server/utils/clientIp.test.js`
++* `test/server/managers/SecurityManager.test.js`
 diff --git a/GEMINI.md b/GEMINI.md
 new file mode 100644
 index 00000000..466d46bd
@@ -1386,10 +1442,10 @@ index b7ecff62..2b19c070 100644
  }
  </script>
 diff --git a/client/components/app/ConfigSideNav.vue b/client/components/app/ConfigSideNav.vue
-index 32e7e694..aee46878 100644
+index 32e7e694..6d38e824 100644
 --- a/client/components/app/ConfigSideNav.vue
 +++ b/client/components/app/ConfigSideNav.vue
-@@ -80,6 +80,11 @@ export default {
+@@ -80,6 +80,16 @@ export default {
            title: this.$strings.HeaderListeningSessions,
            path: '/config/sessions'
          },
@@ -1397,6 +1453,11 @@ index 32e7e694..aee46878 100644
 +          id: 'config-bandwidth',
 +          title: 'Bandwidth Stats',
 +          path: '/config/bandwidth'
++        },
++        {
++          id: 'config-security',
++          title: 'Security',
++          path: '/config/security'
 +        },
          {
            id: 'config-backups',
@@ -2908,7 +2969,7 @@ index 75753b21..41097e8c 100644
      <modals-raw-cover-preview-modal />
      <modals-share-modal />
 diff --git a/client/pages/config.vue b/client/pages/config.vue
-index c4fe2446..495ac2bf 100644
+index c4fe2446..fbbec3ac 100644
 --- a/client/pages/config.vue
 +++ b/client/pages/config.vue
 @@ -1,7 +1,7 @@
@@ -2925,20 +2986,21 @@ index c4fe2446..495ac2bf 100644
        return this.$store.state.streamLibraryItem
      },
 +    isWidePage() {
-+      return this.$route.name === 'config-bandwidth'
++      return this.$route.name === 'config-bandwidth' || this.$route.name === 'config-security'
 +    },
      currentPage() {
        if (!this.$route.name) return this.$strings.HeaderSettings
        var routeName = this.$route.name.split('-')
-@@ -51,6 +54,7 @@ export default {
+@@ -51,6 +54,8 @@ export default {
          else if (pageName === 'libraries') return this.$strings.HeaderLibraries
          else if (pageName === 'notifications') return this.$strings.HeaderNotifications
          else if (pageName === 'sessions') return this.$strings.HeaderListeningSessions
 +        else if (pageName === 'bandwidth') return 'Bandwidth Stats'
++        else if (pageName === 'security') return 'Security'
          else if (pageName === 'stats') return this.$strings.HeaderYourStats
          else if (pageName === 'users') return this.$strings.HeaderUsers
          else if (pageName === 'api-keys') return this.$strings.HeaderApiKeys
-@@ -82,13 +86,19 @@ export default {
+@@ -82,13 +87,19 @@ export default {
    width: 900px;
    max-width: calc(100% - 176px);
  }
@@ -4101,6 +4163,598 @@ index 7fb84d46..4d82f10c 100644
        this.scannerEnableWatcher = !this.newServerSettings.scannerDisableWatcher
  
        this.homepageUseBookshelfView = this.newServerSettings.homeBookshelfView != this.$constants.BookshelfView.DETAIL
+diff --git a/client/pages/config/security.vue b/client/pages/config/security.vue
+new file mode 100644
+index 00000000..95bdce9c
+--- /dev/null
++++ b/client/pages/config/security.vue
+@@ -0,0 +1,586 @@
++<template>
++  <div class="w-full">
++    <app-settings-content header-text="Security & Brute-Force Protection">
++      <!-- Connection Diagnostic Banner -->
++      <div class="bg-primary/20 border border-white/10 rounded-lg p-3 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-3">
++        <div class="flex items-start md:items-center gap-3">
++          <span class="material-symbols text-2xl" :class="detectedClientIp.spoofAttempt ? 'text-error' : detectedClientIp.viaCloudflare ? 'text-emerald-400' : 'text-sky-400'">
++            {{ detectedClientIp.spoofAttempt ? 'gpp_bad' : 'verified_user' }}
++          </span>
++          <div class="text-xs space-y-0.5">
++            <p class="font-semibold text-white flex flex-wrap items-center gap-2">
++              <span>Your Detected Client IP:</span>
++              <span class="font-mono bg-black/40 px-2 py-0.5 rounded border border-white/10 text-emerald-300">{{ detectedClientIp.ip || 'Unknown' }}</span>
++              <span v-if="detectedClientIp.country" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono">{{ detectedClientIp.country }}</span>
++              <span v-if="detectedClientIp.viaCloudflare" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Via Synology → Cloudflare</span>
++              <span v-else-if="detectedClientIp.viaTrustedProxy" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Via Trusted Proxy (Direct/LAN)</span>
++              <span v-else class="px-2 py-0.5 rounded bg-white/10 text-gray-300">Direct Socket</span>
++            </p>
++            <p class="text-gray-400">
++              Socket Peer: <span class="font-mono text-gray-300">{{ detectedClientIp.rawSocketIp || 'n/a' }}</span>
++              <span v-if="detectedClientIp.proxyPeerIp"> · Proxy Peer: <span class="font-mono text-gray-300">{{ detectedClientIp.proxyPeerIp }}</span></span>
++              <span v-if="detectedClientIp.cfRay"> · CF-Ray: <span class="font-mono text-gray-300">{{ detectedClientIp.cfRay }}</span></span>
++            </p>
++          </div>
++        </div>
++        <div class="flex items-center gap-2">
++          <ui-btn color="bg-primary" small :loading="loading" @click="loadOverview">
++            <span class="material-symbols text-sm mr-1">refresh</span>
++            Refresh
++          </ui-btn>
++        </div>
++      </div>
++
++      <!-- KPI Summary Cards -->
++      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
++        <div class="bg-primary/20 border border-white/5 rounded-lg p-3">
++          <p class="text-xs uppercase font-semibold text-gray-400 mb-1">Active Silent Bans</p>
++          <p class="text-2xl font-bold font-mono" :class="kpis.activeBansCount > 0 ? 'text-rose-400' : 'text-emerald-400'">{{ kpis.activeBansCount }}</p>
++          <p class="text-[11px] text-gray-400 mt-1">Currently returning silent 401</p>
++        </div>
++
++        <div class="bg-primary/20 border border-white/5 rounded-lg p-3">
++          <p class="text-xs uppercase font-semibold text-gray-400 mb-1">Failed Logins (24h)</p>
++          <p class="text-2xl font-bold font-mono text-amber-400">{{ kpis.failedLogins24h }}</p>
++          <p class="text-[11px] text-gray-400 mt-1">Across all endpoints</p>
++        </div>
++
++        <div class="bg-primary/20 border border-white/5 rounded-lg p-3">
++          <p class="text-xs uppercase font-semibold text-gray-400 mb-1">Silent Blocks (24h)</p>
++          <p class="text-2xl font-bold font-mono text-purple-400">{{ kpis.blockedRequests24h }}</p>
++          <p class="text-[11px] text-gray-400 mt-1">Requests dropped pre-auth</p>
++        </div>
++
++        <div class="bg-primary/20 border border-white/5 rounded-lg p-3">
++          <p class="text-xs uppercase font-semibold text-gray-400 mb-1">Attacking IPs (24h)</p>
++          <p class="text-2xl font-bold font-mono text-sky-400">{{ kpis.uniqueAttackingIps24h }}</p>
++          <p class="text-[11px] text-gray-400 mt-1">Unique real client IPs</p>
++        </div>
++      </div>
++
++      <!-- Active Bans & Manual Ban Form -->
++      <div class="bg-black/20 border border-white/10 rounded-lg p-4 mb-6">
++        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
++          <h2 class="text-lg font-semibold flex items-center">
++            <span class="material-symbols mr-2 text-rose-400">block</span>
++            Active IP Bans
++            <span class="ml-2 text-xs font-mono text-gray-400">({{ activeBans.length }})</span>
++          </h2>
++          <ui-btn color="bg-primary/60 hover:bg-primary" small @click="showManualBanForm = !showManualBanForm">
++            <span class="material-symbols text-sm mr-1">{{ showManualBanForm ? 'close' : 'add' }}</span>
++            {{ showManualBanForm ? 'Cancel' : 'Manual Ban IP' }}
++          </ui-btn>
++        </div>
++
++        <!-- Inline Manual Ban Form -->
++        <div v-if="showManualBanForm" class="bg-black/30 border border-white/10 rounded-lg p-3 mb-4 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
++          <ui-text-input-with-label v-model.trim="manualBan.ip" label="IP Address" placeholder="e.g. 203.0.113.50" />
++          <ui-text-input-with-label v-model.number="manualBan.durationMinutes" type="number" min="1" label="Duration (Minutes)" />
++          <ui-text-input-with-label v-model.trim="manualBan.reason" label="Reason" placeholder="Manual admin ban" />
++          <div>
++            <ui-btn color="bg-error" small :loading="banningIp" class="w-full" @click="submitManualBan">
++              Ban IP Now
++            </ui-btn>
++          </div>
++        </div>
++
++        <div v-if="!activeBans.length" class="text-sm text-gray-400 py-4 text-center bg-black/20 rounded border border-white/5">
++          No IPs are currently banned.
++        </div>
++
++        <div v-else class="overflow-x-auto">
++          <table class="w-full text-left text-xs border-collapse">
++            <thead>
++              <tr class="border-b border-white/10 text-gray-400 uppercase text-[11px]">
++                <th class="py-2 pr-3">Real IP</th>
++                <th class="py-2 pr-3">Reason</th>
++                <th class="py-2 pr-3">Usernames Tried</th>
++                <th class="py-2 pr-3">Fails / Blocked</th>
++                <th class="py-2 pr-3">Expires In</th>
++                <th class="py-2 text-right">Action</th>
++              </tr>
++            </thead>
++            <tbody>
++              <tr v-for="ban in activeBans" :key="ban.ip" class="border-b border-white/5 hover:bg-white/5">
++                <td class="py-2.5 pr-3 font-mono text-rose-300 whitespace-nowrap">
++                  {{ ban.ip }}
++                  <span v-if="ban.country" class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-white/10 text-gray-200">{{ ban.country }}</span>
++                  <span v-if="ban.isManual" class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-amber-500/20 text-amber-300">Manual</span>
++                </td>
++                <td class="py-2.5 pr-3 text-gray-200">{{ ban.reason }}</td>
++                <td class="py-2.5 pr-3 font-mono text-gray-300 max-w-[220px] truncate" :title="(ban.usernamesTried || []).join(', ')">
++                  {{ (ban.usernamesTried || []).join(', ') || '—' }}
++                </td>
++                <td class="py-2.5 pr-3 font-mono">
++                  <span class="text-amber-300">{{ ban.failedAttempts }}</span> / <span class="text-purple-300">{{ ban.blockedCount }}</span>
++                </td>
++                <td class="py-2.5 pr-3 font-mono text-emerald-300 whitespace-nowrap">{{ formatRemaining(ban.remainingMs) }}</td>
++                <td class="py-2.5 text-right whitespace-nowrap">
++                  <ui-btn color="bg-success" small :loading="unbanningIp === ban.ip" @click="unbanIp(ban.ip)">
++                    Unban
++                  </ui-btn>
++                </td>
++              </tr>
++            </tbody>
++          </table>
++        </div>
++      </div>
++
++      <!-- Configuration Grid: Brute-Force & Gotify -->
++      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-6">
++        <!-- Brute-Force & Proxy Settings -->
++        <div class="bg-black/20 border border-white/10 rounded-lg p-4 space-y-4">
++          <h2 class="text-lg font-semibold flex items-center border-b border-white/10 pb-2">
++            <span class="material-symbols mr-2 text-sky-400">shield</span>
++            Brute-Force &amp; Proxy Settings
++          </h2>
++
++          <div class="flex items-center justify-between py-1">
++            <div>
++              <p class="text-sm font-semibold">Enable Brute-Force Protection</p>
++              <p class="text-xs text-gray-400">Track failed logins by real client IP &amp; silently ban repeat offenders</p>
++            </div>
++            <ui-toggle-switch v-model="form.securityEnabled" label="Enable Brute-Force Protection" />
++          </div>
++
++          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
++            <ui-text-input-with-label v-model.number="form.securityMaxFailedAttempts" type="number" min="1" label="Max Failures" note="(default 6)" />
++            <ui-text-input-with-label v-model.number="form.securityWindowMinutes" type="number" min="1" label="Window (Mins)" note="(default 15)" />
++            <ui-text-input-with-label v-model.number="form.securityBanDurationMinutes" type="number" min="1" label="Ban Duration (Mins)" note="(default 60)" />
++          </div>
++
++          <div class="flex items-center justify-between py-1">
++            <div>
++              <p class="text-sm font-semibold">Verify Cloudflare Edge Peer IPs</p>
++              <p class="text-xs text-gray-400">Only trust CF-Connecting-IP when Synology's peer IP is inside Cloudflare CIDRs</p>
++            </div>
++            <ui-toggle-switch v-model="form.securityVerifyCloudflareIp" label="Verify Cloudflare Edge Peer IPs" />
++          </div>
++
++          <ui-text-input-with-label
++            v-model="form.securityTrustedProxies"
++            label="Trusted Reverse Proxy IPs / CIDRs"
++            placeholder="127.0.0.1, ::1, 192.168.61.249"
++          />
++
++          <div>
++            <ui-text-input-with-label
++              v-model="form.securityAllowlistIps"
++              label="Ban-Exempt Allowlist IPs / CIDRs"
++              placeholder="192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16"
++            />
++            <p class="text-[11px] text-gray-400 mt-1 px-1">Allowlisted IPs are never banned (still logged and can trigger alerts).</p>
++          </div>
++
++          <div class="w-48">
++            <ui-text-input-with-label v-model.number="form.securityEventRetentionDays" type="number" min="1" label="Log Retention (Days)" />
++          </div>
++
++          <div class="flex justify-end pt-2 border-t border-white/10">
++            <ui-btn color="bg-success" small :loading="savingSettings" @click="saveSettings">
++              Save Security Settings
++            </ui-btn>
++          </div>
++        </div>
++
++        <!-- Gotify Alerting Settings -->
++        <div class="bg-black/20 border border-white/10 rounded-lg p-4 space-y-4">
++          <h2 class="text-lg font-semibold flex items-center border-b border-white/10 pb-2">
++            <span class="material-symbols mr-2 text-amber-400">notifications_active</span>
++            Gotify Security Alerts
++          </h2>
++
++          <ui-text-input-with-label
++            v-model="form.securityGotifyUrl"
++            label="Gotify Server URL"
++            placeholder="http://192.168.61.225:8888"
++          />
++
++          <div>
++            <ui-text-input-with-label
++              v-model="gotifyTokenInput"
++              type="password"
++              autocomplete="new-password"
++              label="Gotify App Token"
++              :placeholder="hasGotifyToken ? 'Token saved (leave blank to keep existing)' : 'Enter Gotify application token'"
++            />
++            <div class="flex items-center justify-between mt-1 px-1">
++              <p class="text-[11px]" :class="hasGotifyToken ? 'text-emerald-400' : 'text-amber-300'">
++                {{ hasGotifyToken ? 'App token is securely stored on the server (masked).' : 'No Gotify token saved yet.' }}
++              </p>
++              <button v-if="hasGotifyToken" type="button" class="text-[11px] text-rose-400 hover:underline" @click="clearGotifyToken">
++                Clear Saved Token
++              </button>
++            </div>
++          </div>
++
++          <div class="space-y-2.5 pt-1">
++            <div class="flex items-center justify-between">
++              <span class="text-sm">Alert on IP Ban (6 failures / 15m)</span>
++              <ui-toggle-switch v-model="form.securityNotifyOnBan" label="Alert on IP Ban" />
++            </div>
++            <div class="flex items-center justify-between">
++              <div class="flex items-center gap-2">
++                <span class="text-sm">Early Warning Alert at</span>
++                <input
++                  v-model.number="form.securityWarningThreshold"
++                  type="number"
++                  min="1"
++                  max="50"
++                  class="w-14 px-2 py-0.5 text-xs bg-primary border border-gray-600 rounded text-white text-center"
++                />
++                <span class="text-sm">failures</span>
++              </div>
++              <ui-toggle-switch v-model="form.securityNotifyOnWarning" label="Early Warning Alert" />
++            </div>
++            <div class="flex items-center justify-between">
++              <span class="text-sm">Alert on Failed Login for root / Admin Accounts</span>
++              <ui-toggle-switch v-model="form.securityNotifyOnAdminFailure" label="Alert on Admin Failure" />
++            </div>
++            <div class="flex items-center justify-between">
++              <span class="text-sm">Alert on Direct-Origin Bypass / Spoofed CF Header</span>
++              <ui-toggle-switch v-model="form.securityNotifyOnSpoofAttempt" label="Alert on Spoof Attempt" />
++            </div>
++            <div class="flex items-center justify-between">
++              <span class="text-sm">Alert on Admin Login from Brand-New IP</span>
++              <ui-toggle-switch v-model="form.securityNotifyOnAdminNewIp" label="Alert on Admin New IP" />
++            </div>
++          </div>
++
++          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
++            <ui-btn color="bg-primary" small :loading="testingGotify" @click="sendTestGotify">
++              <span class="material-symbols text-sm mr-1">send</span>
++              Send Test Alert
++            </ui-btn>
++            <ui-btn color="bg-success" small :loading="savingSettings" @click="saveSettings">
++              Save Alert Settings
++            </ui-btn>
++          </div>
++        </div>
++      </div>
++
++      <!-- Recent Security Events Table -->
++      <div class="bg-black/20 border border-white/10 rounded-lg p-4">
++        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
++          <h2 class="text-lg font-semibold flex items-center">
++            <span class="material-symbols mr-2 text-emerald-400">history</span>
++            Recent Security Events
++          </h2>
++
++          <div class="flex flex-wrap items-center gap-2">
++            <div class="inline-flex flex-wrap rounded-md bg-black/40 p-1 border border-white/10">
++              <button
++                v-for="f in eventFilterOptions"
++                :key="f.value"
++                type="button"
++                class="px-2.5 py-1 text-xs font-medium rounded transition-colors"
++                :class="selectedEventType === f.value ? 'bg-primary text-white' : 'text-gray-400 hover:text-white'"
++                @click="selectEventFilter(f.value)"
++              >
++                {{ f.label }}
++              </button>
++            </div>
++
++            <input
++              v-model.trim="filterIp"
++              type="text"
++              placeholder="Filter IP..."
++              class="w-36 px-2.5 py-1 text-xs bg-primary/40 border border-white/10 rounded text-white placeholder-gray-400"
++              @keyup.enter="loadOverview"
++            />
++
++            <ui-btn color="bg-error" small :loading="clearingEvents" @click="clearEvents">
++              Clear Log
++            </ui-btn>
++          </div>
++        </div>
++
++        <div v-if="loading" class="py-10 flex justify-center">
++          <ui-loading-indicator />
++        </div>
++
++        <div v-else-if="!recentEvents.length" class="text-sm text-gray-400 py-8 text-center bg-black/20 rounded border border-white/5">
++          No security events recorded for the selected filter.
++        </div>
++
++        <div v-else class="overflow-x-auto">
++          <table class="w-full text-left text-xs border-collapse">
++            <thead>
++              <tr class="border-b border-white/10 text-gray-400 uppercase text-[11px]">
++                <th class="py-2 pr-3">Time</th>
++                <th class="py-2 pr-3">Event</th>
++                <th class="py-2 pr-3">Real IP</th>
++                <th class="py-2 pr-3">Username</th>
++                <th class="py-2 pr-3">Details</th>
++              </tr>
++            </thead>
++            <tbody>
++              <tr v-for="ev in recentEvents" :key="ev.id" class="border-b border-white/5 hover:bg-white/5">
++                <td class="py-2 pr-3 font-mono text-gray-400 whitespace-nowrap">{{ formatTimestamp(ev.eventTime) }}</td>
++                <td class="py-2 pr-3 whitespace-nowrap">
++                  <span class="px-2 py-0.5 rounded text-[11px] font-semibold" :class="eventBadgeClass(ev.eventType)">
++                    {{ formatEventLabel(ev.eventType) }}
++                  </span>
++                </td>
++                <td class="py-2 pr-3 font-mono text-gray-200 whitespace-nowrap">
++                  {{ ev.ip }}
++                  <span v-if="ev.country" class="ml-1 px-1 py-0.5 text-[10px] rounded bg-white/10 text-gray-300">{{ ev.country }}</span>
++                </td>
++                <td class="py-2 pr-3 font-mono text-gray-300">{{ ev.username || '—' }}</td>
++                <td class="py-2 pr-3 text-gray-300 max-w-md truncate" :title="formatEventDetails(ev)">
++                  {{ formatEventDetails(ev) }}
++                </td>
++              </tr>
++            </tbody>
++          </table>
++        </div>
++      </div>
++    </app-settings-content>
++  </div>
++</template>
++
++<script>
++export default {
++  data() {
++    return {
++      loading: false,
++      savingSettings: false,
++      testingGotify: false,
++      banningIp: false,
++      unbanningIp: null,
++      clearingEvents: false,
++      showManualBanForm: false,
++      detectedClientIp: {},
++      kpis: {
++        activeBansCount: 0,
++        failedLogins24h: 0,
++        blockedRequests24h: 0,
++        uniqueAttackingIps24h: 0
++      },
++      activeBans: [],
++      recentEvents: [],
++      hasGotifyToken: false,
++      gotifyTokenInput: '',
++      form: {
++        securityEnabled: true,
++        securityMaxFailedAttempts: 6,
++        securityWindowMinutes: 15,
++        securityBanDurationMinutes: 60,
++        securityVerifyCloudflareIp: true,
++        securityTrustedProxies: '127.0.0.1, ::1, 192.168.61.249',
++        securityAllowlistIps: '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16',
++        securityEventRetentionDays: 30,
++        securityGotifyUrl: 'http://192.168.61.225:8888',
++        securityNotifyOnBan: true,
++        securityNotifyOnWarning: true,
++        securityWarningThreshold: 3,
++        securityNotifyOnAdminFailure: true,
++        securityNotifyOnAdminNewIp: true,
++        securityNotifyOnSpoofAttempt: true
++      },
++      manualBan: {
++        ip: '',
++        durationMinutes: 60,
++        reason: 'Manual admin ban'
++      },
++      selectedEventType: '',
++      filterIp: '',
++      eventFilterOptions: [
++        { label: 'All', value: '' },
++        { label: 'Bans', value: 'ip_banned' },
++        { label: 'Failed Logins', value: 'failed_login' },
++        { label: 'Silent Blocks', value: 'banned_request_blocked' },
++        { label: 'Spoof Attempts', value: 'spoof_attempt' },
++        { label: 'Admin New IP', value: 'admin_new_ip_login' }
++      ]
++    }
++  },
++  methods: {
++    async loadOverview() {
++      this.loading = true
++      try {
++        const params = new URLSearchParams()
++        if (this.selectedEventType) params.set('eventType', this.selectedEventType)
++        if (this.filterIp) params.set('ip', this.filterIp)
++        const query = params.toString()
++        const data = await this.$axios.$get(`/api/security/overview${query ? `?${query}` : ''}`)
++        this.kpis = data.kpis || this.kpis
++        this.activeBans = data.activeBans || []
++        this.recentEvents = data.recentEvents || []
++        this.detectedClientIp = data.detectedClientIp || {}
++        if (data.settings) {
++          this.hasGotifyToken = Boolean(data.settings.hasGotifyToken)
++          Object.keys(this.form).forEach((key) => {
++            if (data.settings[key] !== undefined) {
++              this.form[key] = data.settings[key]
++            }
++          })
++        }
++      } catch (err) {
++        console.error('Failed to load security overview', err)
++        this.$toast.error(err.response?.data?.error || 'Failed to load security overview')
++      } finally {
++        this.loading = false
++      }
++    },
++    async saveSettings() {
++      this.savingSettings = true
++      try {
++        const payload = { ...this.form }
++        if (this.gotifyTokenInput && this.gotifyTokenInput.trim()) {
++          payload.securityGotifyToken = this.gotifyTokenInput.trim()
++        }
++        const res = await this.$axios.$patch('/api/security/settings', payload)
++        if (res.settings) {
++          this.hasGotifyToken = Boolean(res.settings.hasGotifyToken)
++        }
++        this.gotifyTokenInput = ''
++        this.$toast.success('Security settings saved')
++      } catch (err) {
++        console.error('Failed saving security settings', err)
++        this.$toast.error(err.response?.data?.error || 'Failed to save security settings')
++      } finally {
++        this.savingSettings = false
++      }
++    },
++    async clearGotifyToken() {
++      this.savingSettings = true
++      try {
++        const res = await this.$axios.$patch('/api/security/settings', { clearGotifyToken: true })
++        this.hasGotifyToken = Boolean(res.settings?.hasGotifyToken)
++        this.gotifyTokenInput = ''
++        this.$toast.success('Gotify token cleared')
++      } catch (err) {
++        this.$toast.error(err.response?.data?.error || 'Failed to clear token')
++      } finally {
++        this.savingSettings = false
++      }
++    },
++    async sendTestGotify() {
++      this.testingGotify = true
++      try {
++        const res = await this.$axios.$post('/api/security/gotify/test')
++        this.$toast.success(`Test Gotify alert delivered (${res.latencyMs}ms)`)
++      } catch (err) {
++        this.$toast.error(err.response?.data?.error || 'Gotify test alert failed')
++      } finally {
++        this.testingGotify = false
++      }
++    },
++    async submitManualBan() {
++      if (!this.manualBan.ip) {
++        this.$toast.error('Enter an IP address to ban')
++        return
++      }
++      this.banningIp = true
++      try {
++        await this.$axios.$post('/api/security/bans', this.manualBan)
++        this.$toast.success(`Banned ${this.manualBan.ip}`)
++        this.manualBan.ip = ''
++        this.showManualBanForm = false
++        await this.loadOverview()
++      } catch (err) {
++        this.$toast.error(err.response?.data?.error || 'Failed to ban IP')
++      } finally {
++        this.banningIp = false
++      }
++    },
++    async unbanIp(ip) {
++      this.unbanningIp = ip
++      try {
++        await this.$axios.$delete(`/api/security/bans/${encodeURIComponent(ip)}`)
++        this.$toast.success(`Unbanned ${ip}`)
++        await this.loadOverview()
++      } catch (err) {
++        this.$toast.error(err.response?.data?.error || 'Failed to unban IP')
++      } finally {
++        this.unbanningIp = null
++      }
++    },
++    async clearEvents() {
++      this.clearingEvents = true
++      try {
++        await this.$axios.$delete('/api/security/events')
++        this.$toast.success('Security event log cleared')
++        await this.loadOverview()
++      } catch (err) {
++        this.$toast.error(err.response?.data?.error || 'Failed to clear events')
++      } finally {
++        this.clearingEvents = false
++      }
++    },
++    selectEventFilter(val) {
++      this.selectedEventType = val
++      this.loadOverview()
++    },
++    formatRemaining(ms) {
++      if (!ms || ms <= 0) return 'Expired'
++      const totalSec = Math.ceil(ms / 1000)
++      const hrs = Math.floor(totalSec / 3600)
++      const mins = Math.floor((totalSec % 3600) / 60)
++      const secs = totalSec % 60
++      if (hrs > 0) return `${hrs}h ${mins}m`
++      if (mins > 0) return `${mins}m ${secs}s`
++      return `${secs}s`
++    },
++    formatTimestamp(ts) {
++      if (!ts) return '—'
++      return new Date(ts).toLocaleString()
++    },
++    formatEventLabel(type) {
++      const map = {
++        failed_login: 'Failed Login',
++        ip_banned: 'IP Banned',
++        banned_request_blocked: 'Silent Block',
++        ip_unbanned: 'Unbanned',
++        spoof_attempt: 'Spoof / Bypass',
++        admin_new_ip_login: 'Admin New IP',
++        manual_ban: 'Manual Ban',
++        failed_refresh: 'Failed Refresh',
++        failed_socket_auth: 'Socket Auth'
++      }
++      return map[type] || type
++    },
++    eventBadgeClass(type) {
++      const map = {
++        failed_login: 'bg-amber-500/20 text-amber-300 border border-amber-500/30',
++        ip_banned: 'bg-rose-500/20 text-rose-300 border border-rose-500/30',
++        manual_ban: 'bg-rose-500/20 text-rose-300 border border-rose-500/30',
++        banned_request_blocked: 'bg-purple-500/20 text-purple-300 border border-purple-500/30',
++        ip_unbanned: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30',
++        spoof_attempt: 'bg-red-600/30 text-red-200 border border-red-500/50',
++        admin_new_ip_login: 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
++      }
++      return map[type] || 'bg-white/10 text-gray-300'
++    },
++    formatEventDetails(ev) {
++      const d = ev.details || {}
++      if (ev.eventType === 'failed_login') {
++        return `${d.reason || 'Failed'} (attempt #${d.failuresInWindow || 1}${d.allowlisted ? ', allowlisted' : ''})`
++      }
++      if (ev.eventType === 'ip_banned') {
++        return `${d.failedAttempts || 6} failures in ${d.windowMinutes || 15}m → ${d.banDurationMinutes || 60}m ban`
++      }
++      if (ev.eventType === 'banned_request_blocked') {
++        return `${ev.path || '/'} (total blocked: ${d.blockedCount || 1})`
++      }
++      if (ev.eventType === 'spoof_attempt') {
++        return `Forged CF-Connecting-IP: ${d.forgedCfConnectingIp || '?'} on ${ev.path || '/'}`
++      }
++      if (ev.eventType === 'admin_new_ip_login') {
++        return `${d.userType || 'admin'} (${d.viaCloudflare ? 'Cloudflare' : 'Direct/LAN'})`
++      }
++      if (ev.eventType === 'manual_ban') {
++        return `${d.reason || 'Manual ban'} (${d.durationMinutes || 60}m)`
++      }
++      if (ev.eventType === 'ip_unbanned') {
++        return `Unbanned by ${d.unbannedBy || 'admin'}`
++      }
++      return ev.path || '—'
++    }
++  },
++  mounted() {
++    this.loadOverview()
++  }
++}
++</script>
 diff --git a/client/pages/config/users/_id/index.vue b/client/pages/config/users/_id/index.vue
 index 34a0fc86..bde60640 100644
 --- a/client/pages/config/users/_id/index.vue
@@ -4637,8 +5291,51 @@ index d9d6325e..b7f9caf1 100644
    "ToastItemDeletedFailed": "Failed to delete item",
    "ToastItemDeletedSuccess": "Deleted item",
    "ToastItemDetailsUpdateSuccess": "Item details updated",
+diff --git a/server/Auth.js b/server/Auth.js
+index a6f24b81..5a30f724 100644
+--- a/server/Auth.js
++++ b/server/Auth.js
+@@ -312,6 +312,20 @@ class Auth {
+     return userResponse
+   }
+ 
++  securityLoginGuard(req, res, next) {
++    if (global.Server?.securityManager) {
++      return global.Server.securityManager.loginBanGuardMiddleware(req, res, next)
++    }
++    next()
++  }
++
++  securityRefreshGuard(req, res, next) {
++    if (global.Server?.securityManager) {
++      return global.Server.securityManager.refreshBanGuardMiddleware(req, res, next)
++    }
++    next()
++  }
++
+   // #region Auth routes
+   /**
+    * Creates all (express) routes required for authentication.
+@@ -320,7 +334,7 @@ class Auth {
+    */
+   async initAuthRoutes(router) {
+     // Local strategy login route (takes username and password)
+-    router.post('/login', this.authRateLimiter, passport.authenticate('local'), async (req, res) => {
++    router.post('/login', this.securityLoginGuard.bind(this), this.authRateLimiter, passport.authenticate('local'), async (req, res) => {
+       // Check if mobile app wants refresh token in response
+       const returnTokens = req.headers['x-return-tokens'] === 'true'
+ 
+@@ -329,7 +343,7 @@ class Auth {
+     })
+ 
+     // Refresh token route
+-    router.post('/auth/refresh', async (req, res) => {
++    router.post('/auth/refresh', this.securityRefreshGuard.bind(this), async (req, res) => {
+       let refreshToken = req.cookies.refresh_token
+ 
+       // If x-refresh-token header is present, use it instead of the cookie
 diff --git a/server/Database.js b/server/Database.js
-index 50ff714e..99b1f512 100644
+index 50ff714e..811f565e 100644
 --- a/server/Database.js
 +++ b/server/Database.js
 @@ -72,6 +72,11 @@ class Database {
@@ -4653,7 +5350,7 @@ index 50ff714e..99b1f512 100644
    /** @type {typeof import('./models/Book')} */
    get bookModel() {
      return this.models.book
-@@ -157,6 +162,26 @@ class Database {
+@@ -157,6 +162,36 @@ class Database {
      return this.models.device
    }
  
@@ -4677,10 +5374,20 @@ index 50ff714e..99b1f512 100644
 +    return this.models.bandwidthTimeStat
 +  }
 +
++  /** @type {typeof import('./models/SecurityBan')} */
++  get securityBanModel() {
++    return this.models.securityBan
++  }
++
++  /** @type {typeof import('./models/SecurityEvent')} */
++  get securityEventModel() {
++    return this.models.securityEvent
++  }
++
    /**
     * Check if db file exists
     * @returns {boolean}
-@@ -194,6 +219,7 @@ class Database {
+@@ -194,6 +229,7 @@ class Database {
  
      await this.buildModels(force)
      Logger.info(`[Database] Db initialized with models:`, Object.keys(this.sequelize.models).join(', '))
@@ -4688,7 +5395,7 @@ index 50ff714e..99b1f512 100644
  
      await this.addTriggers()
  
-@@ -326,6 +352,7 @@ class Database {
+@@ -326,6 +362,7 @@ class Database {
      require('./models/LibraryItem').init(this.sequelize)
      require('./models/MediaProgress').init(this.sequelize)
      require('./models/Series').init(this.sequelize)
@@ -4696,7 +5403,7 @@ index 50ff714e..99b1f512 100644
      require('./models/BookSeries').init(this.sequelize)
      require('./models/Author').init(this.sequelize)
      require('./models/BookAuthor').init(this.sequelize)
-@@ -340,10 +367,44 @@ class Database {
+@@ -340,10 +377,46 @@ class Database {
      require('./models/Setting').init(this.sequelize)
      require('./models/CustomMetadataProvider').init(this.sequelize)
      require('./models/MediaItemShare').init(this.sequelize)
@@ -4704,6 +5411,8 @@ index 50ff714e..99b1f512 100644
 +    require('./models/BandwidthItemStat').init(this.sequelize)
 +    require('./models/BandwidthHourlyStat').init(this.sequelize)
 +    require('./models/BandwidthTimeStat').init(this.sequelize)
++    require('./models/SecurityBan').init(this.sequelize)
++    require('./models/SecurityEvent').init(this.sequelize)
  
      return this.sequelize.sync({ force, alter: false })
    }
@@ -4742,19 +5451,20 @@ index 50ff714e..99b1f512 100644
     * Compare two server versions
     * @param {string} v1
 diff --git a/server/Server.js b/server/Server.js
-index eeb737d0..ad764d5b 100644
+index eeb737d0..5ee4c390 100644
 --- a/server/Server.js
 +++ b/server/Server.js
-@@ -39,6 +39,8 @@ const CronManager = require('./managers/CronManager')
+@@ -39,6 +39,9 @@ const CronManager = require('./managers/CronManager')
  const ApiCacheManager = require('./managers/ApiCacheManager')
  const BinaryManager = require('./managers/BinaryManager')
  const ShareManager = require('./managers/ShareManager')
 +const SeriesProviderManager = require('./managers/SeriesProviderManager')
 +const BandwidthManager = require('./managers/BandwidthManager')
++const SecurityManager = require('./managers/SecurityManager')
  const LibraryScanner = require('./scanner/LibraryScanner')
  
  //Import the main Passport and Express-Session library
-@@ -85,6 +87,7 @@ class Server {
+@@ -85,6 +88,7 @@ class Server {
      global.RouterBasePath = normalizeBasePath(ROUTER_BASE_PATH)
      global.XAccel = process.env.USE_X_ACCEL
      global.AllowCors = process.env.ALLOW_CORS === '1'
@@ -4762,43 +5472,140 @@ index eeb737d0..ad764d5b 100644
  
      if (process.env.EXP_PROXY_SUPPORT === '1') {
        // https://github.com/advplyr/audiobookshelf/pull/3754
-@@ -137,6 +140,8 @@ class Server {
+@@ -137,6 +141,9 @@ class Server {
      this.cronManager = new CronManager(this.podcastManager, this.playbackSessionManager)
      this.apiCacheManager = new ApiCacheManager()
      this.binaryManager = new BinaryManager()
 +    this.bandwidthManager = new BandwidthManager(this)
++    this.securityManager = new SecurityManager(this)
 +    this.seriesProviderManager = SeriesProviderManager
  
      // Routers
      this.apiRouter = new ApiRouter(this)
-@@ -208,6 +213,7 @@ class Server {
+@@ -208,6 +215,8 @@ class Server {
      const libraries = await Database.libraryModel.getAllWithFolders()
      await this.cronManager.init(libraries)
      this.apiCacheManager.init()
 +    this.bandwidthManager.init()
++    await this.securityManager.init()
  
      if (Database.serverSettings.scannerDisableWatcher) {
        Logger.info(`[Server] Watcher is disabled`)
-@@ -260,6 +266,9 @@ class Server {
+@@ -260,6 +269,12 @@ class Server {
  
      const app = express()
  
++    // Resolve spoof-proof real client IP and flag origin-bypass / spoof attempts
++    app.use(this.securityManager.requestContextMiddleware.bind(this.securityManager))
++
 +    // Track outgoing bandwidth per request / user
 +    app.use(this.bandwidthManager.middleware.bind(this.bandwidthManager))
 +
      app.use((req, res, next) => {
        if (!global.ServerSettings.allowIframe) {
          // Prevent clickjacking by disallowing iframes
-@@ -550,6 +559,9 @@ class Server {
+@@ -340,7 +355,7 @@ class Server {
+     // Skip body parsing for internal-api routes so Next.js receives the unread request stream
+     router.use(/^(?!\/internal-api).*/, express.urlencoded({ extended: true, limit: '5mb' }), express.json({ limit: '10mb' }))
+ 
+-    router.use('/api', this.auth.ifAuthNeeded(this.authMiddleware.bind(this)), this.apiRouter.router)
++    router.use('/api', this.securityManager.apiBanGuardMiddleware.bind(this.securityManager), this.auth.ifAuthNeeded(this.authMiddleware.bind(this)), this.apiRouter.router)
+     router.use('/hls', this.hlsRouter.router)
+     router.use('/public', this.publicRouter.router)
+ 
+@@ -550,6 +565,12 @@ class Server {
     */
    async stop() {
      Logger.info('=== Stopping Server ===')
 +    if (this.bandwidthManager) {
 +      await this.bandwidthManager.stop()
 +    }
++    if (this.securityManager) {
++      await this.securityManager.stop()
++    }
      Watcher.close()
      Logger.info('[Server] Watcher Closed')
      await SocketAuthority.close()
+diff --git a/server/SocketAuthority.js b/server/SocketAuthority.js
+index 24a0634b..380c068e 100644
+--- a/server/SocketAuthority.js
++++ b/server/SocketAuthority.js
+@@ -271,6 +271,10 @@ class SocketAuthority {
+    * @param {string} token JWT
+    */
+   async authenticateSocket(socket, token) {
++    if (this.Server?.securityManager?.isSocketBanned(socket)) {
++      return socket.emit('auth_failed', { message: 'Invalid token' })
++    }
++
+     // we don't use passport to authenticate the jwt we get over the socket connection.
+     // it's easier to directly verify/decode it.
+     const token_data = TokenManager.validateAccessToken(token)
+diff --git a/server/auth/LocalAuthStrategy.js b/server/auth/LocalAuthStrategy.js
+index 6602c18f..d86828cd 100644
+--- a/server/auth/LocalAuthStrategy.js
++++ b/server/auth/LocalAuthStrategy.js
+@@ -4,7 +4,7 @@ const Database = require('../Database')
+ const Logger = require('../Logger')
+ 
+ const bcrypt = require('../libs/bcryptjs')
+-const requestIp = require('../libs/requestIp')
++const { getRealClientIp } = require('../utils/clientIp')
+ 
+ /**
+  * Local authentication strategy using username/password
+@@ -77,7 +77,8 @@ class LocalAuthStrategy {
+         return
+       }
+       // approve login
+-      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
++      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${getRealClientIp(req)}`)
++      global.Server?.securityManager?.recordSuccessfulLogin(req, user)?.catch?.(() => {})
+ 
+       done(null, user)
+       return
+@@ -91,7 +92,8 @@ class LocalAuthStrategy {
+     const compare = await bcrypt.compare(password, user.pash)
+     if (compare) {
+       // approve login
+-      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
++      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${getRealClientIp(req)}`)
++      global.Server?.securityManager?.recordSuccessfulLogin(req, user)?.catch?.(() => {})
+ 
+       done(null, user)
+       return
+@@ -110,7 +112,8 @@ class LocalAuthStrategy {
+    */
+   logFailedLoginAttempt(req, username, message) {
+     if (!req || !username || !message) return
+-    Logger.error(`[LocalAuth] Failed login attempt for username "${username}" from ip ${requestIp.getClientIp(req)} (${message})`)
++    Logger.error(`[LocalAuth] Failed login attempt for username "${username}" from ip ${getRealClientIp(req)} (${message})`)
++    global.Server?.securityManager?.recordFailedLogin(req, username, message)?.catch?.(() => {})
+   }
+ 
+   /**
+diff --git a/server/auth/TokenManager.js b/server/auth/TokenManager.js
+index aa1da688..488f8e54 100644
+--- a/server/auth/TokenManager.js
++++ b/server/auth/TokenManager.js
+@@ -4,7 +4,7 @@ const uuid = require('uuid')
+ const Database = require('../Database')
+ const Logger = require('../Logger')
+ 
+-const requestIp = require('../libs/requestIp')
++const { getRealClientIp } = require('../utils/clientIp')
+ const jwt = require('../libs/jsonwebtoken')
+ const { isRequestSecure } = require('../utils/requestUtils')
+ 
+@@ -180,7 +180,7 @@ class TokenManager {
+    * @returns {Promise<{ accessToken:string, refreshToken:string, session:import('../models/Session') }>}
+    */
+   async createTokensAndSession(user, req) {
+-    const ipAddress = requestIp.getClientIp(req)
++    const ipAddress = getRealClientIp(req)
+     const userAgent = req.headers['user-agent']
+     const accessToken = this.generateTempAccessToken(user)
+     const refreshToken = this.generateRefreshToken(user)
 diff --git a/server/controllers/LibraryController.js b/server/controllers/LibraryController.js
 index 2972d506..37e948f4 100644
 --- a/server/controllers/LibraryController.js
@@ -5187,6 +5994,289 @@ index dcf5328c..752bdf15 100644
  
      for (const libraryItem of libraryItems) {
        const matchResult = await Scanner.quickMatchLibraryItem(this, libraryItem, options)
+diff --git a/server/controllers/SecurityController.js b/server/controllers/SecurityController.js
+new file mode 100644
+index 00000000..ee05c17d
+--- /dev/null
++++ b/server/controllers/SecurityController.js
+@@ -0,0 +1,277 @@
++const net = require('net')
++const { Request, Response, NextFunction } = require('express')
++const Logger = require('../Logger')
++const Database = require('../Database')
++const { normalizeIp, parseIpList } = require('../utils/clientIp')
++
++/**
++ * @typedef RequestUserObject
++ * @property {import('../models/User')} user
++ *
++ * @typedef {Request & RequestUserObject} RequestWithUser
++ */
++
++function isValidIpOrCidrList(csv) {
++  if (typeof csv !== 'string') return false
++  const entries = parseIpList(csv)
++  for (const entry of entries) {
++    const [rawIp, bitsStr] = entry.split('/')
++    const norm = normalizeIp(rawIp)
++    if (!norm) return false
++    if (bitsStr !== undefined) {
++      const bits = Number(bitsStr)
++      const maxBits = net.isIPv4(norm) ? 32 : 128
++      if (!Number.isInteger(bits) || bits < 0 || bits > maxBits) return false
++    }
++  }
++  return true
++}
++
++class SecurityController {
++  constructor() {}
++
++  /**
++   * Admin-only guard for all /api/security routes.
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   * @param {NextFunction} next
++   */
++  async middleware(req, res, next) {
++    if (!req.user?.isAdminOrUp) {
++      Logger.warn(`[SecurityController] Non-admin user "${req.user?.username}" attempted to access security route`)
++      return res.sendStatus(403)
++    }
++    next()
++  }
++
++  /**
++   * GET /api/security/overview
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   */
++  async getOverview(req, res) {
++    const securityManager = this.server?.securityManager || global.Server?.securityManager
++    if (!securityManager) {
++      return res.status(500).json({ error: 'SecurityManager not initialized' })
++    }
++
++    try {
++      const overview = await securityManager.getOverview({
++        eventType: req.query.eventType,
++        ip: req.query.ip,
++        limit: req.query.limit
++      })
++
++      return res.json({
++        ...overview,
++        detectedClientIp: securityManager.getClientInfo(req)
++      })
++    } catch (err) {
++      Logger.error('[SecurityController] Failed getting security overview:', err)
++      return res.status(500).json({ error: 'Failed to load security overview' })
++    }
++  }
++
++  /**
++   * PATCH /api/security/settings
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   */
++  async updateSettings(req, res) {
++    const body = req.body
++    if (!body || typeof body !== 'object' || Array.isArray(body)) {
++      return res.status(400).json({ error: 'Invalid request body' })
++    }
++
++    const ss = Database.serverSettings
++    if (!ss) {
++      return res.status(500).json({ error: 'ServerSettings not initialized' })
++    }
++
++    const numericRules = [
++      ['securityMaxFailedAttempts', 1, 100],
++      ['securityWindowMinutes', 1, 1440],
++      ['securityBanDurationMinutes', 1, 43200],
++      ['securityWarningThreshold', 1, 50],
++      ['securityEventRetentionDays', 1, 365]
++    ]
++
++    for (const [key, min, max] of numericRules) {
++      if (body[key] !== undefined) {
++        const val = Number(body[key])
++        if (!Number.isInteger(val) || val < min || val > max) {
++          return res.status(400).json({ error: `${key} must be an integer between ${min} and ${max}` })
++        }
++      }
++    }
++
++    if (body.securityGotifyUrl !== undefined) {
++      const urlStr = String(body.securityGotifyUrl || '').trim()
++      if (urlStr) {
++        try {
++          const parsed = new URL(urlStr)
++          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
++            return res.status(400).json({ error: 'Gotify URL must use http:// or https://' })
++          }
++        } catch {
++          return res.status(400).json({ error: 'Invalid Gotify URL' })
++        }
++      }
++    }
++
++    if (body.securityTrustedProxies !== undefined && !isValidIpOrCidrList(body.securityTrustedProxies)) {
++      return res.status(400).json({ error: 'Invalid Trusted Proxies IP/CIDR list' })
++    }
++
++    if (body.securityAllowlistIps !== undefined && !isValidIpOrCidrList(body.securityAllowlistIps)) {
++      return res.status(400).json({ error: 'Invalid Allowlist IP/CIDR list' })
++    }
++
++    const booleanKeys = [
++      'securityEnabled',
++      'securityVerifyCloudflareIp',
++      'securityNotifyOnBan',
++      'securityNotifyOnWarning',
++      'securityNotifyOnAdminFailure',
++      'securityNotifyOnAdminNewIp',
++      'securityNotifyOnSpoofAttempt'
++    ]
++    for (const key of booleanKeys) {
++      if (body[key] !== undefined) {
++        ss[key] = Boolean(body[key])
++      }
++    }
++
++    for (const [key] of numericRules) {
++      if (body[key] !== undefined) {
++        ss[key] = Number(body[key])
++      }
++    }
++
++    if (body.securityTrustedProxies !== undefined) {
++      ss.securityTrustedProxies = body.securityTrustedProxies.trim()
++    }
++    if (body.securityAllowlistIps !== undefined) {
++      ss.securityAllowlistIps = body.securityAllowlistIps.trim()
++    }
++    if (body.securityGotifyUrl !== undefined) {
++      ss.securityGotifyUrl = String(body.securityGotifyUrl || '').trim()
++    }
++
++    if (body.clearGotifyToken === true) {
++      ss.securityGotifyToken = ''
++    } else if (typeof body.securityGotifyToken === 'string' && body.securityGotifyToken.trim().length > 0) {
++      ss.securityGotifyToken = body.securityGotifyToken.trim()
++    }
++
++    await Database.updateServerSettings()
++    Logger.info(`[SecurityController] Security settings updated by "${req.user.username}"`)
++
++    return res.json({
++      settings: ss.securitySettingsForAdmin
++    })
++  }
++
++  /**
++   * POST /api/security/bans
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   */
++  async banIp(req, res) {
++    const securityManager = this.server?.securityManager || global.Server?.securityManager
++    if (!securityManager) {
++      return res.status(500).json({ error: 'SecurityManager not initialized' })
++    }
++
++    const normIp = normalizeIp(req.body?.ip)
++    if (!normIp) {
++      return res.status(400).json({ error: 'Valid IPv4 or IPv6 address is required' })
++    }
++
++    const callerIp = securityManager.getClientInfo(req).ip
++    if (normIp === callerIp && !req.body?.force) {
++      return res.status(400).json({ error: 'Refusing to ban your own current IP without force=true' })
++    }
++
++    const durationMinutes = Number(req.body?.durationMinutes) || 60
++    if (durationMinutes < 1 || durationMinutes > 43200) {
++      return res.status(400).json({ error: 'durationMinutes must be between 1 and 43200' })
++    }
++
++    try {
++      const ban = await securityManager.manualBanIp(normIp, {
++        durationMinutes,
++        reason: req.body?.reason || 'Manual admin ban',
++        actorUsername: req.user.username
++      })
++      return res.json({ ban })
++    } catch (err) {
++      Logger.error('[SecurityController] Failed banning IP:', err)
++      return res.status(400).json({ error: err.message })
++    }
++  }
++
++  /**
++   * DELETE /api/security/bans/:ip
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   */
++  async unbanIp(req, res) {
++    const securityManager = this.server?.securityManager || global.Server?.securityManager
++    if (!securityManager) {
++      return res.status(500).json({ error: 'SecurityManager not initialized' })
++    }
++
++    const ipParam = decodeURIComponent(req.params.ip || '')
++    const unbanned = await securityManager.unbanIp(ipParam, req.user.username)
++    return res.json({ success: true, unbanned })
++  }
++
++  /**
++   * DELETE /api/security/events
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   */
++  async clearEvents(req, res) {
++    const securityManager = this.server?.securityManager || global.Server?.securityManager
++    if (!securityManager) {
++      return res.status(500).json({ error: 'SecurityManager not initialized' })
++    }
++
++    try {
++      await securityManager.clearEvents()
++      Logger.info(`[SecurityController] Security events cleared by "${req.user.username}"`)
++      return res.json({ success: true })
++    } catch (err) {
++      Logger.error('[SecurityController] Failed clearing security events:', err)
++      return res.status(500).json({ error: 'Failed to clear security events' })
++    }
++  }
++
++  /**
++   * POST /api/security/gotify/test
++   *
++   * @param {RequestWithUser} req
++   * @param {Response} res
++   */
++  async testGotify(req, res) {
++    const securityManager = this.server?.securityManager || global.Server?.securityManager
++    if (!securityManager) {
++      return res.status(500).json({ error: 'SecurityManager not initialized' })
++    }
++
++    const result = await securityManager.testGotify(req.user.username)
++    if (!result.success) {
++      return res.status(result.status || 400).json(result)
++    }
++    return res.json(result)
++  }
++}
++
++module.exports = new SecurityController()
 diff --git a/server/controllers/SeriesController.js b/server/controllers/SeriesController.js
 index 4f508d5a..5ad58d09 100644
 --- a/server/controllers/SeriesController.js
@@ -5301,7 +6391,7 @@ index 556ea435..7d6b4170 100644
  
 diff --git a/server/managers/BandwidthManager.js b/server/managers/BandwidthManager.js
 new file mode 100644
-index 00000000..57ccdf45
+index 00000000..ffab357f
 --- /dev/null
 +++ b/server/managers/BandwidthManager.js
 @@ -0,0 +1,1326 @@
@@ -5311,7 +6401,7 @@ index 00000000..57ccdf45
 +const Database = require('../Database')
 +const Logger = require('../Logger')
 +const dateAndTime = require('../libs/dateAndTime')
-+const requestIp = require('../libs/requestIp')
++const { getRealClientIp } = require('../utils/clientIp')
 +
 +/**
 + * Match IPv4 address against an IP or CIDR block (e.g. "192.168.1.0/24")
@@ -5902,7 +6992,7 @@ index 00000000..57ccdf45
 +    let recorded = false
 +
 +    // Identify client IP and determine if local network or internet
-+    const clientIp = requestIp.getClientIp(req)
++    const clientIp = getRealClientIp(req)
 +    const isLocal = this.isLocalIp(clientIp)
 +
 +    const onResponseEnd = async () => {
@@ -6776,6 +7866,1082 @@ index 7138d26a..c6e6ff24 100644
    /**
     * Init cron jobs for auto-download podcasts
     */
+diff --git a/server/managers/SecurityManager.js b/server/managers/SecurityManager.js
+new file mode 100644
+index 00000000..ccb49282
+--- /dev/null
++++ b/server/managers/SecurityManager.js
+@@ -0,0 +1,1070 @@
++const crypto = require('crypto')
++const axios = require('axios')
++const { Op } = require('sequelize')
++
++const Database = require('../Database')
++const Logger = require('../Logger')
++const { resolveClientIp, normalizeIp, isIpInList, refreshCloudflareIps, DEFAULT_TRUSTED_PROXIES } = require('../utils/clientIp')
++
++const DEFAULT_ALLOWLIST = '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16'
++const DEFAULT_GOTIFY_URL = 'http://192.168.61.225:8888'
++const MAX_STORED_EVENTS = 10000
++
++class SecurityManager {
++  /**
++   * @param {import('../Server')} [server]
++   */
++  constructor(server = null) {
++    this.server = server
++    /** @type {Map<string, { timestamps: number[], usernames: string[] }>} */
++    this.failureWindows = new Map()
++    /** @type {Map<string, { ip: string, reason: string, failedAttempts: number, blockedCount: number, dirtyBlockedCount: boolean, usernamesTried: string[], country: string|null, userAgent: string|null, cfRay: string|null, isManual: boolean, bannedAt: number, expiresAt: number }>} */
++    this.activeBans = new Map()
++    /** @type {Map<string, Set<string>>} */
++    this.knownAdminIps = new Map()
++    /** @type {Map<string, number>} */
++    this.alertCooldowns = new Map()
++    /** @type {Map<string, number>} */
++    this.blockedEventThrottles = new Map()
++
++    this.cleanupInterval = null
++    this.cfRefreshInterval = null
++    this.silentDelayEnabled = true
++  }
++
++  /**
++   * Read current security settings with safe defaults.
++   */
++  getSettings() {
++    const s = global.ServerSettings || Database.serverSettings || {}
++    return {
++      securityEnabled: s.securityEnabled !== undefined ? !!s.securityEnabled : true,
++      securityMaxFailedAttempts: Number(s.securityMaxFailedAttempts) > 0 ? Number(s.securityMaxFailedAttempts) : 6,
++      securityWindowMinutes: Number(s.securityWindowMinutes) > 0 ? Number(s.securityWindowMinutes) : 15,
++      securityBanDurationMinutes: Number(s.securityBanDurationMinutes) > 0 ? Number(s.securityBanDurationMinutes) : 60,
++      securityTrustedProxies: typeof s.securityTrustedProxies === 'string' ? s.securityTrustedProxies : DEFAULT_TRUSTED_PROXIES,
++      securityAllowlistIps: typeof s.securityAllowlistIps === 'string' ? s.securityAllowlistIps : DEFAULT_ALLOWLIST,
++      securityVerifyCloudflareIp: s.securityVerifyCloudflareIp !== undefined ? !!s.securityVerifyCloudflareIp : true,
++      securityGotifyUrl: (typeof s.securityGotifyUrl === 'string' && s.securityGotifyUrl.trim()) || process.env.GOTIFY_URL || DEFAULT_GOTIFY_URL,
++      securityGotifyToken: (typeof s.securityGotifyToken === 'string' && s.securityGotifyToken.trim()) || process.env.GOTIFY_TOKEN || '',
++      securityNotifyOnBan: s.securityNotifyOnBan !== undefined ? !!s.securityNotifyOnBan : true,
++      securityNotifyOnWarning: s.securityNotifyOnWarning !== undefined ? !!s.securityNotifyOnWarning : true,
++      securityWarningThreshold: Number(s.securityWarningThreshold) > 0 ? Number(s.securityWarningThreshold) : 3,
++      securityNotifyOnAdminFailure: s.securityNotifyOnAdminFailure !== undefined ? !!s.securityNotifyOnAdminFailure : true,
++      securityNotifyOnAdminNewIp: s.securityNotifyOnAdminNewIp !== undefined ? !!s.securityNotifyOnAdminNewIp : true,
++      securityNotifyOnSpoofAttempt: s.securityNotifyOnSpoofAttempt !== undefined ? !!s.securityNotifyOnSpoofAttempt : true,
++      securityEventRetentionDays: Number(s.securityEventRetentionDays) > 0 ? Number(s.securityEventRetentionDays) : 30
++    }
++  }
++
++  isEnabled() {
++    return this.getSettings().securityEnabled
++  }
++
++  /**
++   * Initialize tables, hydrate active bans, seed known admin IPs, and start maintenance timers.
++   */
++  async init() {
++    if (Database.securityBanModel) {
++      try {
++        await Database.securityBanModel.sync()
++      } catch (err) {
++        Logger.error('[SecurityManager] Error syncing securityBans table:', err)
++      }
++    }
++    if (Database.securityEventModel) {
++      try {
++        await Database.securityEventModel.sync()
++      } catch (err) {
++        Logger.error('[SecurityManager] Error syncing securityEvents table:', err)
++      }
++    }
++
++    await this.hydrateActiveBans()
++    await this.seedKnownAdminIps()
++
++    // Non-blocking Cloudflare IP list refresh on startup and every 24 hours
++    refreshCloudflareIps().catch(() => {})
++    this.cfRefreshInterval = setInterval(() => {
++      refreshCloudflareIps().catch(() => {})
++    }, 24 * 3600 * 1000)
++    if (this.cfRefreshInterval.unref) this.cfRefreshInterval.unref()
++
++    // Periodic cleanup & persistence flush every 5 minutes
++    this.cleanupInterval = setInterval(() => {
++      this.runMaintenance().catch((err) => Logger.error('[SecurityManager] Maintenance error:', err))
++    }, 5 * 60 * 1000)
++    if (this.cleanupInterval.unref) this.cleanupInterval.unref()
++
++    Logger.info(`[SecurityManager] Initialized (${this.activeBans.size} active ban(s), ${this.knownAdminIps.size} admin IP profile(s))`)
++  }
++
++  async stop() {
++    if (this.cleanupInterval) {
++      clearInterval(this.cleanupInterval)
++      this.cleanupInterval = null
++    }
++    if (this.cfRefreshInterval) {
++      clearInterval(this.cfRefreshInterval)
++      this.cfRefreshInterval = null
++    }
++    await this.flushBlockedCounts()
++  }
++
++  /**
++   * Hydrate active bans from SQLite and remove expired ones.
++   */
++  async hydrateActiveBans() {
++    this.activeBans.clear()
++    if (!Database.securityBanModel) return
++    try {
++      const now = Date.now()
++      await Database.securityBanModel.destroy({
++        where: {
++          expiresAt: { [Op.lte]: now }
++        }
++      })
++
++      const rows = await Database.securityBanModel.findAll({
++        where: {
++          expiresAt: { [Op.gt]: now }
++        }
++      })
++      for (const row of rows) {
++        this.activeBans.set(row.ip, {
++          ip: row.ip,
++          reason: row.reason,
++          failedAttempts: Number(row.failedAttempts) || 0,
++          blockedCount: Number(row.blockedCount) || 0,
++          dirtyBlockedCount: false,
++          usernamesTried: Array.isArray(row.usernamesTried) ? row.usernamesTried : [],
++          country: row.country || null,
++          userAgent: row.userAgent || null,
++          cfRay: row.cfRay || null,
++          isManual: Boolean(row.isManual),
++          bannedAt: Number(row.bannedAt),
++          expiresAt: Number(row.expiresAt)
++        })
++      }
++    } catch (err) {
++      Logger.error('[SecurityManager] Failed to hydrate active bans:', err)
++    }
++  }
++
++  /**
++   * Seed known admin IPs from existing sessions so existing admin devices do not alert on first login.
++   */
++  async seedKnownAdminIps() {
++    this.knownAdminIps.clear()
++    if (!Database.userModel || !Database.sessionModel) return
++    try {
++      const admins = await Database.userModel.findAll({
++        where: {
++          type: { [Op.in]: ['root', 'admin'] }
++        },
++        attributes: ['id']
++      })
++      const adminIds = admins.map((u) => u.id)
++      if (!adminIds.length) return
++
++      const sessions = await Database.sessionModel.findAll({
++        where: {
++          userId: { [Op.in]: adminIds }
++        },
++        attributes: ['userId', 'ipAddress']
++      })
++
++      for (const sess of sessions) {
++        const ip = normalizeIp(sess.ipAddress)
++        if (!ip) continue
++        if (!this.knownAdminIps.has(sess.userId)) {
++          this.knownAdminIps.set(sess.userId, new Set())
++        }
++        this.knownAdminIps.get(sess.userId).add(ip)
++      }
++    } catch (err) {
++      Logger.error('[SecurityManager] Failed to seed known admin IPs:', err)
++    }
++  }
++
++  /**
++   * Flush dirty blockedCount increments to SQLite.
++   */
++  async flushBlockedCounts() {
++    if (!Database.securityBanModel) return
++    for (const ban of this.activeBans.values()) {
++      if (!ban.dirtyBlockedCount) continue
++      ban.dirtyBlockedCount = false
++      try {
++        await Database.securityBanModel.update(
++          { blockedCount: ban.blockedCount },
++          { where: { ip: ban.ip } }
++        )
++      } catch (err) {
++        Logger.debug(`[SecurityManager] Failed flushing blockedCount for ${ban.ip}: ${err.message}`)
++      }
++    }
++  }
++
++  /**
++   * Periodic cleanup of expired bans, stale sliding windows, and old events.
++   */
++  async runMaintenance() {
++    const now = Date.now()
++    const settings = this.getSettings()
++    const windowCutoff = now - settings.securityWindowMinutes * 60 * 1000
++
++    await this.flushBlockedCounts()
++
++    for (const [ip, ban] of this.activeBans.entries()) {
++      if (ban.expiresAt <= now) {
++        this.activeBans.delete(ip)
++      }
++    }
++
++    for (const [ip, entry] of this.failureWindows.entries()) {
++      entry.timestamps = entry.timestamps.filter((ts) => ts >= windowCutoff)
++      if (!entry.timestamps.length) {
++        this.failureWindows.delete(ip)
++      }
++    }
++
++    for (const [key, ts] of this.alertCooldowns.entries()) {
++      if (now - ts > 24 * 3600 * 1000) {
++        this.alertCooldowns.delete(key)
++      }
++    }
++
++    for (const [ip, ts] of this.blockedEventThrottles.entries()) {
++      if (now - ts > 60 * 60 * 1000) {
++        this.blockedEventThrottles.delete(ip)
++      }
++    }
++
++    if (Database.securityBanModel) {
++      try {
++        await Database.securityBanModel.destroy({
++          where: {
++            expiresAt: { [Op.lte]: now }
++          }
++        })
++      } catch (err) {
++        Logger.error('[SecurityManager] Failed cleaning expired bans:', err)
++      }
++    }
++
++    if (Database.securityEventModel) {
++      try {
++        const retentionCutoff = now - settings.securityEventRetentionDays * 24 * 3600 * 1000
++        await Database.securityEventModel.destroy({
++          where: {
++            eventTime: { [Op.lt]: retentionCutoff }
++          }
++        })
++
++        // Cap table size at MAX_STORED_EVENTS
++        const totalEvents = await Database.securityEventModel.count()
++        if (totalEvents > MAX_STORED_EVENTS) {
++          const excess = totalEvents - MAX_STORED_EVENTS
++          const oldest = await Database.securityEventModel.findAll({
++            attributes: ['id'],
++            order: [['eventTime', 'ASC']],
++            limit: excess
++          })
++          if (oldest.length) {
++            await Database.securityEventModel.destroy({
++              where: {
++                id: { [Op.in]: oldest.map((r) => r.id) }
++              }
++            })
++          }
++        }
++      } catch (err) {
++        Logger.error('[SecurityManager] Failed pruning security events:', err)
++      }
++    }
++  }
++
++  /**
++   * Resolve and cache spoof-proof client info on request/handshake.
++   * @param {any} reqOrHandshake
++   */
++  getClientInfo(reqOrHandshake) {
++    if (reqOrHandshake?.realClientInfo) {
++      return reqOrHandshake.realClientInfo
++    }
++    const settings = this.getSettings()
++    const info = resolveClientIp(reqOrHandshake, {
++      trustedProxies: settings.securityTrustedProxies,
++      verifyCloudflareIp: settings.securityVerifyCloudflareIp
++    })
++    if (reqOrHandshake && typeof reqOrHandshake === 'object') {
++      reqOrHandshake.realClientInfo = info
++    }
++    return info
++  }
++
++  /**
++   * Check whether an IP is in the ban-exemption allowlist.
++   * @param {string} ip
++   * @returns {boolean}
++   */
++  isAllowlisted(ip) {
++    const norm = normalizeIp(ip)
++    if (!norm) return false
++    const settings = this.getSettings()
++    return isIpInList(norm, settings.securityAllowlistIps)
++  }
++
++  /**
++   * Return active ban entry for IP if currently banned, lazily expiring stale entries.
++   * @param {string} ip
++   */
++  getActiveBan(ip) {
++    const norm = normalizeIp(ip)
++    if (!norm) return null
++    const ban = this.activeBans.get(norm)
++    if (!ban) return null
++    if (ban.expiresAt <= Date.now()) {
++      this.activeBans.delete(norm)
++      if (Database.securityBanModel) {
++        Database.securityBanModel.destroy({ where: { ip: norm } }).catch(() => {})
++      }
++      return null
++    }
++    return ban
++  }
++
++  /**
++   * Subtle 40-120ms randomized delay to mask silent ban timing vs bcrypt/DB checks.
++   */
++  async silentDelay() {
++    if (!this.silentDelayEnabled) return
++    const ms = 40 + crypto.randomInt(80)
++    await new Promise((resolve) => setTimeout(resolve, ms))
++  }
++
++  /**
++   * Persist a security event row (non-fatal on DB errors).
++   */
++  async recordEvent({ eventType, ip, username = null, country = null, userAgent = null, path = null, details = null }) {
++    if (!Database.securityEventModel) return null
++    try {
++      return await Database.securityEventModel.create({
++        eventType,
++        ip: normalizeIp(ip) || String(ip || 'unknown'),
++        username: username ? String(username).slice(0, 128) : null,
++        country: country ? String(country).slice(0, 16) : null,
++        userAgent: userAgent ? String(userAgent).slice(0, 255) : null,
++        path: path ? String(path).slice(0, 255) : null,
++        details: details || null,
++        eventTime: Date.now()
++      })
++    } catch (err) {
++      Logger.debug(`[SecurityManager] Failed recording security event (${eventType}): ${err.message}`)
++      return null
++    }
++  }
++
++  /**
++   * Increment blocked counter and record throttled blocked event (at most 1 event per IP per 60s).
++   */
++  recordBlockedRequest(ban, clientInfo, reqLike) {
++    ban.blockedCount = (ban.blockedCount || 0) + 1
++    ban.dirtyBlockedCount = true
++
++    const now = Date.now()
++    const lastRecorded = this.blockedEventThrottles.get(ban.ip) || 0
++    if (now - lastRecorded >= 60 * 1000) {
++      this.blockedEventThrottles.set(ban.ip, now)
++      const ua = reqLike?.headers?.['user-agent'] || null
++      const path = reqLike?.originalUrl || reqLike?.url || reqLike?.path || null
++      this.recordEvent({
++        eventType: 'banned_request_blocked',
++        ip: ban.ip,
++        country: clientInfo?.country || ban.country,
++        userAgent: ua,
++        path,
++        details: {
++          blockedCount: ban.blockedCount,
++          expiresAt: ban.expiresAt
++        }
++      }).catch(() => {})
++    }
++  }
++
++  /**
++   * Global request context middleware: resolves real client IP and flags header spoof/bypass attempts.
++   */
++  requestContextMiddleware(req, res, next) {
++    const info = this.getClientInfo(req)
++
++    if (info.spoofAttempt && this.isEnabled()) {
++      const settings = this.getSettings()
++      const ua = req.headers?.['user-agent'] || null
++      const path = req.originalUrl || req.url || req.path || null
++      const cooldownKey = `spoof:${info.ip}`
++      const now = Date.now()
++      const last = this.alertCooldowns.get(cooldownKey) || 0
++
++      if (now - last >= 15 * 60 * 1000) {
++        Logger.warn(`[SecurityManager] Direct-origin bypass or CF-Connecting-IP spoof attempt from peer ${info.ip} (forged CF-Connecting-IP: ${info.spoofedHeaderValue}) on ${path}`)
++        this.recordEvent({
++          eventType: 'spoof_attempt',
++          ip: info.ip,
++          userAgent: ua,
++          path,
++          details: {
++            forgedCfConnectingIp: info.spoofedHeaderValue,
++            rawSocketIp: info.rawSocketIp,
++            proxyPeerIp: info.proxyPeerIp
++          }
++        }).catch(() => {})
++
++        if (settings.securityNotifyOnSpoofAttempt) {
++          this.sendGotifyAlert({
++            title: 'ABS Security: Direct-Origin Bypass / Header Spoof',
++            priority: 8,
++            dedupKey: cooldownKey,
++            cooldownMs: 15 * 60 * 1000,
++            message: [
++              `**Real Peer IP:** \`${info.ip}\``,
++              `**Forged CF-Connecting-IP:** \`${info.spoofedHeaderValue}\``,
++              `**Proxy Socket IP:** \`${info.rawSocketIp}\``,
++              `**Path:** \`${path || '/'}\``,
++              `**User-Agent:** ${ua || 'Unknown'}`
++            ].join('\n')
++          }).catch(() => {})
++        }
++      }
++    }
++
++    next()
++  }
++
++  /**
++   * Guard for POST /login: runs BEFORE upstream RateLimiterFactory and passport.authenticate.
++   * Silently returns HTTP 401 (no RateLimit-* / Retry-After headers) with randomized jitter.
++   */
++  async loginBanGuardMiddleware(req, res, next) {
++    if (!this.isEnabled()) return next()
++    const info = this.getClientInfo(req)
++    const ban = this.getActiveBan(info.ip)
++    if (!ban) return next()
++
++    this.recordBlockedRequest(ban, info, req)
++    await this.silentDelay()
++    return res.sendStatus(401)
++  }
++
++  /**
++   * Guard for POST /auth/refresh: silently rejects banned IPs with 401.
++   */
++  async refreshBanGuardMiddleware(req, res, next) {
++    if (!this.isEnabled()) return next()
++    const info = this.getClientInfo(req)
++    const ban = this.getActiveBan(info.ip)
++    if (!ban) return next()
++
++    this.recordBlockedRequest(ban, info, req)
++    await this.silentDelay()
++    return res.status(401).json({ error: 'Invalid refresh token' })
++  }
++
++  /**
++   * Guard for /api/* routes: silently rejects banned IPs with 401.
++   */
++  apiBanGuardMiddleware(req, res, next) {
++    if (!this.isEnabled()) return next()
++    const info = this.getClientInfo(req)
++    const ban = this.getActiveBan(info.ip)
++    if (!ban) return next()
++
++    this.recordBlockedRequest(ban, info, req)
++    return res.sendStatus(401)
++  }
++
++  /**
++   * Guard for Socket.IO auth event.
++   * @param {any} socket
++   * @returns {boolean}
++   */
++  isSocketBanned(socket) {
++    if (!this.isEnabled()) return false
++    const info = this.getClientInfo(socket?.handshake)
++    const ban = this.getActiveBan(info.ip)
++    if (!ban) return false
++
++    this.recordBlockedRequest(ban, info, {
++      originalUrl: '/socket.io',
++      headers: socket?.handshake?.headers || {}
++    })
++    return true
++  }
++
++  /**
++   * Record a failed local login attempt, update sliding window, trigger silent ban at threshold,
++   * and fire early warning / ban alerts to Gotify.
++   *
++   * @param {import('express').Request} req
++   * @param {string} username
++   * @param {string} reason
++   */
++  async recordFailedLogin(req, username, reason) {
++    const settings = this.getSettings()
++    const info = this.getClientInfo(req)
++    const ip = info.ip
++    const ua = req?.headers?.['user-agent'] || null
++    const path = req?.originalUrl || req?.url || '/login'
++    const cleanUsername = typeof username === 'string' ? username.trim() : String(username || '')
++    const now = Date.now()
++    const allowlisted = this.isAllowlisted(ip)
++
++    // Synchronously update sliding window & ban cache BEFORE any await so sequential requests cannot race
++    let shouldBan = false
++    let currentFailuresCount = 0
++    let usernamesTried = []
++
++    if (settings.securityEnabled && ip && ip !== 'unknown') {
++      const windowCutoff = now - settings.securityWindowMinutes * 60 * 1000
++      let windowEntry = this.failureWindows.get(ip)
++      if (!windowEntry) {
++        windowEntry = { timestamps: [], usernames: [] }
++        this.failureWindows.set(ip, windowEntry)
++      }
++
++      windowEntry.timestamps = windowEntry.timestamps.filter((ts) => ts >= windowCutoff)
++      windowEntry.timestamps.push(now)
++      if (cleanUsername && !windowEntry.usernames.includes(cleanUsername)) {
++        windowEntry.usernames.push(cleanUsername)
++        if (windowEntry.usernames.length > 10) {
++          windowEntry.usernames = windowEntry.usernames.slice(-10)
++        }
++      }
++
++      currentFailuresCount = windowEntry.timestamps.length
++      usernamesTried = [...windowEntry.usernames]
++
++      if (!allowlisted && currentFailuresCount >= settings.securityMaxFailedAttempts) {
++        shouldBan = true
++        const banDurationMs = settings.securityBanDurationMinutes * 60 * 1000
++        const expiresAt = now + banDurationMs
++        const banRecord = {
++          ip,
++          reason: `Exceeded ${settings.securityMaxFailedAttempts} failed logins in ${settings.securityWindowMinutes}m`,
++          failedAttempts: currentFailuresCount,
++          blockedCount: 0,
++          dirtyBlockedCount: false,
++          usernamesTried,
++          country: info.country || null,
++          userAgent: ua ? String(ua).slice(0, 255) : null,
++          cfRay: info.cfRay || null,
++          isManual: false,
++          bannedAt: now,
++          expiresAt
++        }
++        this.activeBans.set(ip, banRecord)
++        this.failureWindows.delete(ip)
++      }
++    }
++
++    // Async DB logging, admin-target detection, and Gotify alerting
++    await this.recordEvent({
++      eventType: 'failed_login',
++      ip,
++      username: cleanUsername || null,
++      country: info.country,
++      userAgent: ua,
++      path,
++      details: {
++        reason,
++        failuresInWindow: currentFailuresCount,
++        allowlisted,
++        viaCloudflare: info.viaCloudflare,
++        cfRay: info.cfRay
++      }
++    })
++
++    if (!settings.securityEnabled) return
++
++    if (shouldBan) {
++      const ban = this.activeBans.get(ip)
++      Logger.warn(`[SecurityManager] SILENT BAN activated for IP ${ip} (${info.country || 'unknown'}) for ${settings.securityBanDurationMinutes}m after ${currentFailuresCount} failed logins. Usernames: ${usernamesTried.join(', ')}`)
++
++      await this.persistBan(ban)
++      await this.recordEvent({
++        eventType: 'ip_banned',
++        ip,
++        username: usernamesTried[usernamesTried.length - 1] || cleanUsername || null,
++        country: info.country,
++        userAgent: ua,
++        path,
++        details: {
++          failedAttempts: currentFailuresCount,
++          windowMinutes: settings.securityWindowMinutes,
++          banDurationMinutes: settings.securityBanDurationMinutes,
++          usernamesTried,
++          expiresAt: ban?.expiresAt,
++          cfRay: info.cfRay
++        }
++      })
++
++      if (settings.securityNotifyOnBan) {
++        const expiryStr = ban ? new Date(ban.expiresAt).toLocaleString() : ''
++        await this.sendGotifyAlert({
++          title: `ABS Security: IP Banned (${ip})`,
++          priority: 8,
++          dedupKey: `ban:${ip}`,
++          cooldownMs: 60 * 1000,
++          message: [
++            `**Real Client IP:** \`${ip}\`${info.country ? ` (${info.country})` : ''}`,
++            `**Action:** ${settings.securityBanDurationMinutes}-minute silent ban`,
++            `**Reason:** ${currentFailuresCount} failed attempts in ${settings.securityWindowMinutes}-minute window`,
++            `**Usernames Tried:** ${usernamesTried.length ? usernamesTried.map((u) => `\`${u}\``).join(', ') : 'N/A'}`,
++            `**Ban Expires:** ${expiryStr}`,
++            `**User-Agent:** ${ua || 'Unknown'}`,
++            info.cfRay ? `**CF-Ray:** \`${info.cfRay}\`` : null
++          ]
++            .filter(Boolean)
++            .join('\n')
++        })
++      }
++      return
++    }
++
++    // Early Warning check (threshold OR root/admin target)
++    let isTargetAdmin = cleanUsername.toLowerCase() === 'root'
++    if (!isTargetAdmin && cleanUsername && Database.userModel) {
++      try {
++        const targetUser = await Database.userModel.getUserByUsername(cleanUsername.toLowerCase())
++        if (targetUser?.isAdminOrUp) {
++          isTargetAdmin = true
++        }
++      } catch {
++        // Ignore lookup error
++      }
++    }
++
++    const hitWarningThreshold = settings.securityNotifyOnWarning && currentFailuresCount === settings.securityWarningThreshold
++    const hitAdminTarget = settings.securityNotifyOnAdminFailure && isTargetAdmin
++
++    if (hitWarningThreshold || hitAdminTarget) {
++      const triggerLabel = hitAdminTarget
++        ? `Failed login targeting admin/root account \`${cleanUsername}\` (${currentFailuresCount}/${settings.securityMaxFailedAttempts} in ${settings.securityWindowMinutes}m)`
++        : `Reached ${currentFailuresCount}/${settings.securityMaxFailedAttempts} failed logins in ${settings.securityWindowMinutes}m`
++
++      await this.sendGotifyAlert({
++        title: `ABS Security Warning: ${ip}${hitAdminTarget ? ' (Admin Target)' : ''}`,
++        priority: hitAdminTarget ? 7 : 5,
++        dedupKey: hitAdminTarget ? `warn-admin:${ip}:${cleanUsername.toLowerCase()}` : `warn-thresh:${ip}`,
++        cooldownMs: 10 * 60 * 1000,
++        message: [
++          `**Real Client IP:** \`${ip}\`${info.country ? ` (${info.country})` : ''}${allowlisted ? ' *(Allowlisted)*' : ''}`,
++          `**Trigger:** ${triggerLabel}`,
++          `**Last Reason:** ${reason}`,
++          `**Usernames Tried:** ${usernamesTried.length ? usernamesTried.map((u) => `\`${u}\``).join(', ') : 'N/A'}`,
++          `**User-Agent:** ${ua || 'Unknown'}`,
++          info.cfRay ? `**CF-Ray:** \`${info.cfRay}\`` : null
++        ]
++          .filter(Boolean)
++          .join('\n')
++      })
++    }
++  }
++
++  /**
++   * Record a successful login: clears failure window for IP and alerts on brand-new admin IPs.
++   *
++   * @param {import('express').Request} req
++   * @param {import('../models/User')} user
++   */
++  async recordSuccessfulLogin(req, user) {
++    const settings = this.getSettings()
++    const info = this.getClientInfo(req)
++    const ip = info.ip
++
++    if (ip && ip !== 'unknown') {
++      this.failureWindows.delete(ip)
++    }
++
++    if (!settings.securityEnabled || !user?.isAdminOrUp || !ip || ip === 'unknown') return
++
++    let knownSet = this.knownAdminIps.get(user.id)
++    if (!knownSet) {
++      knownSet = new Set()
++      this.knownAdminIps.set(user.id, knownSet)
++    }
++
++    if (!knownSet.has(ip)) {
++      knownSet.add(ip)
++      const ua = req?.headers?.['user-agent'] || null
++      const path = req?.originalUrl || req?.url || '/login'
++
++      Logger.info(`[SecurityManager] Admin "${user.username}" logged in from new IP ${ip} (${info.country || 'unknown'})`)
++
++      await this.recordEvent({
++        eventType: 'admin_new_ip_login',
++        ip,
++        username: user.username,
++        country: info.country,
++        userAgent: ua,
++        path,
++        details: {
++          userType: user.type,
++          viaCloudflare: info.viaCloudflare,
++          cfRay: info.cfRay
++        }
++      })
++
++      if (settings.securityNotifyOnAdminNewIp) {
++        await this.sendGotifyAlert({
++          title: `ABS Security: Admin Login from New IP`,
++          priority: 6,
++          dedupKey: `admin-ip:${user.id}:${ip}`,
++          cooldownMs: 15 * 60 * 1000,
++          message: [
++            `**Admin User:** \`${user.username}\` (${user.type})`,
++            `**New IP:** \`${ip}\`${info.country ? ` (${info.country})` : ''}`,
++            `**Via Cloudflare:** ${info.viaCloudflare ? 'Yes' : 'No (Direct / LAN)'}`,
++            `**User-Agent:** ${ua || 'Unknown'}`,
++            info.cfRay ? `**CF-Ray:** \`${info.cfRay}\`` : null
++          ]
++            .filter(Boolean)
++            .join('\n')
++        })
++      }
++    }
++  }
++
++  /**
++   * Persist or update a ban record in SQLite.
++   */
++  async persistBan(ban) {
++    if (!Database.securityBanModel || !ban) return
++    try {
++      const existing = await Database.securityBanModel.findOne({ where: { ip: ban.ip } })
++      const payload = {
++        ip: ban.ip,
++        reason: ban.reason,
++        failedAttempts: ban.failedAttempts || 0,
++        blockedCount: ban.blockedCount || 0,
++        usernamesTried: ban.usernamesTried || [],
++        country: ban.country || null,
++        userAgent: ban.userAgent || null,
++        cfRay: ban.cfRay || null,
++        isManual: Boolean(ban.isManual),
++        bannedAt: ban.bannedAt,
++        expiresAt: ban.expiresAt
++      }
++      if (existing) {
++        await existing.update(payload)
++      } else {
++        await Database.securityBanModel.create(payload)
++      }
++    } catch (err) {
++      Logger.error(`[SecurityManager] Failed persisting ban for ${ban.ip}:`, err)
++    }
++  }
++
++  /**
++   * Manually ban an IP address.
++   */
++  async manualBanIp(ip, { durationMinutes = 60, reason = 'Manual admin ban', actorUsername = 'admin' } = {}) {
++    const normIp = normalizeIp(ip)
++    if (!normIp) {
++      throw new Error('Invalid IP address')
++    }
++    const now = Date.now()
++    const mins = Math.max(1, Number(durationMinutes) || 60)
++    const ban = {
++      ip: normIp,
++      reason: String(reason || 'Manual admin ban').slice(0, 255),
++      failedAttempts: 0,
++      blockedCount: 0,
++      dirtyBlockedCount: false,
++      usernamesTried: [],
++      country: null,
++      userAgent: null,
++      cfRay: null,
++      isManual: true,
++      bannedAt: now,
++      expiresAt: now + mins * 60 * 1000
++    }
++    this.activeBans.set(normIp, ban)
++    this.failureWindows.delete(normIp)
++    await this.persistBan(ban)
++    await this.recordEvent({
++      eventType: 'manual_ban',
++      ip: normIp,
++      username: actorUsername,
++      details: {
++        reason: ban.reason,
++        durationMinutes: mins,
++        expiresAt: ban.expiresAt
++      }
++    })
++    Logger.info(`[SecurityManager] Admin "${actorUsername}" manually banned IP ${normIp} for ${mins}m (${ban.reason})`)
++    return ban
++  }
++
++  /**
++   * Immediately unban an IP address (in-memory + SQLite).
++   */
++  async unbanIp(ip, actorUsername = 'admin') {
++    const normIp = normalizeIp(ip) || String(ip || '').trim()
++    if (!normIp) return false
++
++    const existedInMem = this.activeBans.delete(normIp)
++    this.failureWindows.delete(normIp)
++
++    let deletedRows = 0
++    if (Database.securityBanModel) {
++      try {
++        deletedRows = await Database.securityBanModel.destroy({ where: { ip: normIp } })
++      } catch (err) {
++        Logger.error(`[SecurityManager] Failed deleting ban for ${normIp}:`, err)
++      }
++    }
++
++    const unbanned = existedInMem || deletedRows > 0
++    if (unbanned) {
++      await this.recordEvent({
++        eventType: 'ip_unbanned',
++        ip: normIp,
++        username: actorUsername,
++        details: { unbannedBy: actorUsername }
++      })
++      Logger.info(`[SecurityManager] Admin "${actorUsername}" unbanned IP ${normIp}`)
++    }
++    return unbanned
++  }
++
++  /**
++   * Clear historical security events.
++   */
++  async clearEvents() {
++    if (!Database.securityEventModel) return 0
++    return Database.securityEventModel.destroy({ where: {} })
++  }
++
++  /**
++   * Send a Gotify push notification (non-fatal on failure, with optional dedup cooldown).
++   */
++  async sendGotifyAlert({ title, message, priority = 5, dedupKey = null, cooldownMs = 0 }) {
++    const settings = this.getSettings()
++    const baseUrl = (settings.securityGotifyUrl || '').replace(/\/+$/, '')
++    const token = settings.securityGotifyToken
++
++    if (!baseUrl || !token) {
++      return { sent: false, skipped: true, reason: 'Gotify URL or token not configured' }
++    }
++
++    const now = Date.now()
++    if (dedupKey && cooldownMs > 0) {
++      const lastSent = this.alertCooldowns.get(dedupKey) || 0
++      if (now - lastSent < cooldownMs) {
++        return { sent: false, skipped: true, reason: 'Cooldown active' }
++      }
++      this.alertCooldowns.set(dedupKey, now)
++    }
++
++    try {
++      const res = await axios.post(
++        `${baseUrl}/message`,
++        {
++          title,
++          message,
++          priority,
++          extras: {
++            'client::display': {
++              contentType: 'text/markdown'
++            }
++          }
++        },
++        {
++          headers: {
++            'X-Gotify-Key': token
++          },
++          timeout: 5000
++        }
++      )
++      return { sent: true, status: res.status }
++    } catch (err) {
++      const detail = err.response?.data?.errorDescription || err.response?.data?.error || err.message
++      Logger.error(`[SecurityManager] Gotify delivery failed: ${detail}`)
++      return { sent: false, error: detail }
++    }
++  }
++
++  /**
++   * Send a synchronous diagnostic test notification to Gotify and return status/latency.
++   */
++  async testGotify(actorUsername = 'admin') {
++    const settings = this.getSettings()
++    const baseUrl = (settings.securityGotifyUrl || '').replace(/\/+$/, '')
++    const token = settings.securityGotifyToken
++
++    if (!baseUrl || !token) {
++      return {
++        success: false,
++        error: 'Gotify URL and App Token must be configured and saved first'
++      }
++    }
++
++    const started = Date.now()
++    try {
++      const res = await axios.post(
++        `${baseUrl}/message`,
++        {
++          title: 'Audiobookshelf Security: Test Notification',
++          message: [
++            `Gotify alerting is configured and reachable.`,
++            `**Triggered By:** \`${actorUsername}\``,
++            `**Threshold:** ${settings.securityMaxFailedAttempts} failures / ${settings.securityWindowMinutes}m → ${settings.securityBanDurationMinutes}m silent ban`,
++            `**Timestamp:** ${new Date().toLocaleString()}`
++          ].join('\n'),
++          priority: 5,
++          extras: {
++            'client::display': {
++              contentType: 'text/markdown'
++            }
++          }
++        },
++        {
++          headers: {
++            'X-Gotify-Key': token
++          },
++          timeout: 5000
++        }
++      )
++      return {
++        success: true,
++        status: res.status,
++        latencyMs: Date.now() - started
++      }
++    } catch (err) {
++      const detail = err.response?.data?.errorDescription || err.response?.data?.error || err.message
++      return {
++        success: false,
++        status: err.response?.status || null,
++        latencyMs: Date.now() - started,
++        error: detail
++      }
++    }
++  }
++
++  /**
++   * Build admin dashboard overview payload.
++   */
++  async getOverview({ eventType = '', ip = '', limit = 100 } = {}) {
++    const now = Date.now()
++    const last24h = now - 24 * 3600 * 1000
++
++    // Clean expired entries in memory first
++    const activeBans = []
++    for (const [banIp, ban] of this.activeBans.entries()) {
++      if (ban.expiresAt <= now) {
++        this.activeBans.delete(banIp)
++        continue
++      }
++      activeBans.push({
++        ip: ban.ip,
++        reason: ban.reason,
++        failedAttempts: ban.failedAttempts,
++        blockedCount: ban.blockedCount,
++        usernamesTried: ban.usernamesTried || [],
++        country: ban.country,
++        userAgent: ban.userAgent,
++        cfRay: ban.cfRay,
++        isManual: ban.isManual,
++        bannedAt: ban.bannedAt,
++        expiresAt: ban.expiresAt,
++        remainingMs: Math.max(0, ban.expiresAt - now)
++      })
++    }
++    activeBans.sort((a, b) => b.bannedAt - a.bannedAt)
++
++    let failedLogins24h = 0
++    let blockedRequests24h = 0
++    let uniqueAttackingIps24h = 0
++    let recentEvents = []
++
++    if (Database.securityEventModel) {
++      try {
++        const events24h = await Database.securityEventModel.findAll({
++          where: {
++            eventTime: { [Op.gte]: last24h }
++          },
++          attributes: ['eventType', 'ip', 'details']
++        })
++
++        const attackingIps = new Set()
++        for (const ev of events24h) {
++          if (ev.eventType === 'failed_login') {
++            failedLogins24h++
++            if (ev.ip) attackingIps.add(ev.ip)
++          } else if (ev.eventType === 'ip_banned' || ev.eventType === 'spoof_attempt') {
++            if (ev.ip) attackingIps.add(ev.ip)
++          } else if (ev.eventType === 'banned_request_blocked') {
++            blockedRequests24h++
++          }
++        }
++        uniqueAttackingIps24h = attackingIps.size
++
++        // Also include live in-memory blockedCount from active bans created in last 24h if higher
++        const memBlockedTotal = activeBans.reduce((sum, b) => sum + (b.blockedCount || 0), 0)
++        if (memBlockedTotal > blockedRequests24h) {
++          blockedRequests24h = memBlockedTotal
++        }
++
++        const where = {}
++        if (eventType && typeof eventType === 'string') {
++          where.eventType = eventType.trim()
++        }
++        if (ip && typeof ip === 'string') {
++          where.ip = { [Op.like]: `%${ip.trim()}%` }
++        }
++
++        const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500)
++        const rows = await Database.securityEventModel.findAll({
++          where,
++          order: [['eventTime', 'DESC']],
++          limit: safeLimit
++        })
++        recentEvents = rows.map((r) => ({
++          id: r.id,
++          eventType: r.eventType,
++          ip: r.ip,
++          username: r.username,
++          country: r.country,
++          userAgent: r.userAgent,
++          path: r.path,
++          details: r.details,
++          eventTime: Number(r.eventTime)
++        }))
++      } catch (err) {
++        Logger.error('[SecurityManager] Failed loading security overview events:', err)
++      }
++    }
++
++    let settings = Database.serverSettings?.securitySettingsForAdmin
++    if (!settings) {
++      const raw = this.getSettings()
++      const { securityGotifyToken, ...safeSettings } = raw
++      settings = { ...safeSettings, hasGotifyToken: Boolean(securityGotifyToken) }
++    }
++    return {
++      kpis: {
++        activeBansCount: activeBans.length,
++        failedLogins24h,
++        blockedRequests24h,
++        uniqueAttackingIps24h
++      },
++      activeBans,
++      recentEvents,
++      settings
++    }
++  }
++}
++
++module.exports = SecurityManager
 diff --git a/server/managers/SeriesProviderManager.js b/server/managers/SeriesProviderManager.js
 new file mode 100644
 index 00000000..18ec4649
@@ -8369,6 +10535,224 @@ index 35bd6c99..504f4758 100644
    toOldJSON() {
      return {
        id: this.id,
+diff --git a/server/models/SecurityBan.js b/server/models/SecurityBan.js
+new file mode 100644
+index 00000000..48eb78a6
+--- /dev/null
++++ b/server/models/SecurityBan.js
+@@ -0,0 +1,111 @@
++const { DataTypes, Model } = require('sequelize')
++
++class SecurityBan extends Model {
++  constructor(values, options) {
++    super(values, options)
++
++    /** @type {number} */
++    this.id
++    /** @type {string} */
++    this.ip
++    /** @type {string} */
++    this.reason
++    /** @type {number} */
++    this.failedAttempts
++    /** @type {number} */
++    this.blockedCount
++    /** @type {string[]} */
++    this.usernamesTried
++    /** @type {string|null} */
++    this.country
++    /** @type {string|null} */
++    this.userAgent
++    /** @type {string|null} */
++    this.cfRay
++    /** @type {boolean} */
++    this.isManual
++    /** @type {number} */
++    this.bannedAt
++    /** @type {number} */
++    this.expiresAt
++    /** @type {Date} */
++    this.createdAt
++    /** @type {Date} */
++    this.updatedAt
++  }
++
++  /**
++   * Initialize model
++   * @param {import('../Database').sequelize} sequelize
++   */
++  static init(sequelize) {
++    super.init(
++      {
++        id: {
++          type: DataTypes.INTEGER,
++          primaryKey: true,
++          autoIncrement: true
++        },
++        ip: {
++          type: DataTypes.STRING,
++          allowNull: false
++        },
++        reason: {
++          type: DataTypes.STRING,
++          allowNull: false
++        },
++        failedAttempts: {
++          type: DataTypes.INTEGER,
++          defaultValue: 0
++        },
++        blockedCount: {
++          type: DataTypes.INTEGER,
++          defaultValue: 0
++        },
++        usernamesTried: {
++          type: DataTypes.JSON,
++          defaultValue: []
++        },
++        country: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        userAgent: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        cfRay: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        isManual: {
++          type: DataTypes.BOOLEAN,
++          defaultValue: false
++        },
++        bannedAt: {
++          type: DataTypes.BIGINT,
++          allowNull: false
++        },
++        expiresAt: {
++          type: DataTypes.BIGINT,
++          allowNull: false
++        }
++      },
++      {
++        sequelize,
++        modelName: 'securityBan',
++        indexes: [
++          {
++            unique: true,
++            fields: ['ip']
++          },
++          {
++            fields: ['expiresAt']
++          }
++        ]
++      }
++    )
++  }
++}
++
++module.exports = SecurityBan
+diff --git a/server/models/SecurityEvent.js b/server/models/SecurityEvent.js
+new file mode 100644
+index 00000000..361bc51a
+--- /dev/null
++++ b/server/models/SecurityEvent.js
+@@ -0,0 +1,95 @@
++const { DataTypes, Model } = require('sequelize')
++
++class SecurityEvent extends Model {
++  constructor(values, options) {
++    super(values, options)
++
++    /** @type {number} */
++    this.id
++    /** @type {string} */
++    this.eventType
++    /** @type {string} */
++    this.ip
++    /** @type {string|null} */
++    this.username
++    /** @type {string|null} */
++    this.country
++    /** @type {string|null} */
++    this.userAgent
++    /** @type {string|null} */
++    this.path
++    /** @type {Object|null} */
++    this.details
++    /** @type {number} */
++    this.eventTime
++    /** @type {Date} */
++    this.createdAt
++    /** @type {Date} */
++    this.updatedAt
++  }
++
++  /**
++   * Initialize model
++   * @param {import('../Database').sequelize} sequelize
++   */
++  static init(sequelize) {
++    super.init(
++      {
++        id: {
++          type: DataTypes.INTEGER,
++          primaryKey: true,
++          autoIncrement: true
++        },
++        eventType: {
++          type: DataTypes.STRING,
++          allowNull: false
++        },
++        ip: {
++          type: DataTypes.STRING,
++          allowNull: false
++        },
++        username: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        country: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        userAgent: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        path: {
++          type: DataTypes.STRING,
++          allowNull: true
++        },
++        details: {
++          type: DataTypes.JSON,
++          allowNull: true
++        },
++        eventTime: {
++          type: DataTypes.BIGINT,
++          allowNull: false
++        }
++      },
++      {
++        sequelize,
++        modelName: 'securityEvent',
++        indexes: [
++          {
++            fields: ['eventType']
++          },
++          {
++            fields: ['ip']
++          },
++          {
++            fields: ['eventTime']
++          }
++        ]
++      }
++    )
++  }
++}
++
++module.exports = SecurityEvent
 diff --git a/server/models/SeriesProviderEntry.js b/server/models/SeriesProviderEntry.js
 new file mode 100644
 index 00000000..6e460580
@@ -8801,7 +11185,7 @@ index c0c425ba..bd098414 100644
      this.metaTags = probeData.audioMetaTags
      this.embeddedCoverArt = probeData.embeddedCoverArt
 diff --git a/server/objects/settings/ServerSettings.js b/server/objects/settings/ServerSettings.js
-index 0454161e..d6f90d2e 100644
+index 0454161e..fdebe724 100644
 --- a/server/objects/settings/ServerSettings.js
 +++ b/server/objects/settings/ServerSettings.js
 @@ -25,7 +25,9 @@ const PATCHABLE_SETTINGS_KEYS = new Set([
@@ -8815,33 +11199,120 @@ index 0454161e..d6f90d2e 100644
  ])
  
  class ServerSettings {
-@@ -79,6 +81,8 @@ class ServerSettings {
+@@ -79,6 +81,26 @@ class ServerSettings {
      this.timeFormat = 'HH:mm'
      this.language = 'en-us'
      this.allowedOrigins = []
 +    this.enableBandwidthTracking = true
 +    this.bandwidthLocalSubnets = ''
++
++    // Security / Brute-force protection & Gotify alerts
++    this.securityEnabled = true
++    this.securityMaxFailedAttempts = 6
++    this.securityWindowMinutes = 15
++    this.securityBanDurationMinutes = 60
++    this.securityTrustedProxies = '127.0.0.1, ::1, 192.168.61.249'
++    this.securityAllowlistIps = '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16'
++    this.securityVerifyCloudflareIp = true
++    this.securityGotifyUrl = 'http://192.168.61.225:8888'
++    this.securityGotifyToken = ''
++    this.securityNotifyOnBan = true
++    this.securityNotifyOnWarning = true
++    this.securityWarningThreshold = 3
++    this.securityNotifyOnAdminFailure = true
++    this.securityNotifyOnAdminNewIp = true
++    this.securityNotifyOnSpoofAttempt = true
++    this.securityEventRetentionDays = 30
  
      this.logLevel = Logger.logLevel
  
-@@ -147,6 +151,8 @@ class ServerSettings {
+@@ -147,6 +169,25 @@ class ServerSettings {
      this.timeFormat = settings.timeFormat || 'HH:mm'
      this.language = settings.language || 'en-us'
      this.allowedOrigins = settings.allowedOrigins || []
 +    this.enableBandwidthTracking = settings.enableBandwidthTracking !== undefined ? !!settings.enableBandwidthTracking : true
 +    this.bandwidthLocalSubnets = typeof settings.bandwidthLocalSubnets === 'string' ? settings.bandwidthLocalSubnets.trim() : ''
++
++    this.securityEnabled = settings.securityEnabled !== undefined ? !!settings.securityEnabled : true
++    this.securityMaxFailedAttempts = Number(settings.securityMaxFailedAttempts) > 0 ? Number(settings.securityMaxFailedAttempts) : 6
++    this.securityWindowMinutes = Number(settings.securityWindowMinutes) > 0 ? Number(settings.securityWindowMinutes) : 15
++    this.securityBanDurationMinutes = Number(settings.securityBanDurationMinutes) > 0 ? Number(settings.securityBanDurationMinutes) : 60
++    this.securityTrustedProxies = typeof settings.securityTrustedProxies === 'string' ? settings.securityTrustedProxies.trim() : '127.0.0.1, ::1, 192.168.61.249'
++    this.securityAllowlistIps = typeof settings.securityAllowlistIps === 'string' ? settings.securityAllowlistIps.trim() : '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16'
++    this.securityVerifyCloudflareIp = settings.securityVerifyCloudflareIp !== undefined ? !!settings.securityVerifyCloudflareIp : true
++    this.securityGotifyUrl = typeof settings.securityGotifyUrl === 'string' ? settings.securityGotifyUrl.trim() : 'http://192.168.61.225:8888'
++    this.securityGotifyToken = typeof settings.securityGotifyToken === 'string' ? settings.securityGotifyToken.trim() : ''
++    this.securityNotifyOnBan = settings.securityNotifyOnBan !== undefined ? !!settings.securityNotifyOnBan : true
++    this.securityNotifyOnWarning = settings.securityNotifyOnWarning !== undefined ? !!settings.securityNotifyOnWarning : true
++    this.securityWarningThreshold = Number(settings.securityWarningThreshold) > 0 ? Number(settings.securityWarningThreshold) : 3
++    this.securityNotifyOnAdminFailure = settings.securityNotifyOnAdminFailure !== undefined ? !!settings.securityNotifyOnAdminFailure : true
++    this.securityNotifyOnAdminNewIp = settings.securityNotifyOnAdminNewIp !== undefined ? !!settings.securityNotifyOnAdminNewIp : true
++    this.securityNotifyOnSpoofAttempt = settings.securityNotifyOnSpoofAttempt !== undefined ? !!settings.securityNotifyOnSpoofAttempt : true
++    this.securityEventRetentionDays = Number(settings.securityEventRetentionDays) > 0 ? Number(settings.securityEventRetentionDays) : 30
      this.logLevel = settings.logLevel || Logger.logLevel
      this.version = settings.version || null
      this.buildNumber = settings.buildNumber || 0 // Added v2.4.5
-@@ -259,6 +265,8 @@ class ServerSettings {
+@@ -259,6 +300,24 @@ class ServerSettings {
        timeFormat: this.timeFormat,
        language: this.language,
        allowedOrigins: this.allowedOrigins,
 +      enableBandwidthTracking: this.enableBandwidthTracking,
 +      bandwidthLocalSubnets: this.bandwidthLocalSubnets,
++      securityEnabled: this.securityEnabled,
++      securityMaxFailedAttempts: this.securityMaxFailedAttempts,
++      securityWindowMinutes: this.securityWindowMinutes,
++      securityBanDurationMinutes: this.securityBanDurationMinutes,
++      securityTrustedProxies: this.securityTrustedProxies,
++      securityAllowlistIps: this.securityAllowlistIps,
++      securityVerifyCloudflareIp: this.securityVerifyCloudflareIp,
++      securityGotifyUrl: this.securityGotifyUrl,
++      securityGotifyToken: this.securityGotifyToken, // Do not return to client
++      securityNotifyOnBan: this.securityNotifyOnBan,
++      securityNotifyOnWarning: this.securityNotifyOnWarning,
++      securityWarningThreshold: this.securityWarningThreshold,
++      securityNotifyOnAdminFailure: this.securityNotifyOnAdminFailure,
++      securityNotifyOnAdminNewIp: this.securityNotifyOnAdminNewIp,
++      securityNotifyOnSpoofAttempt: this.securityNotifyOnSpoofAttempt,
++      securityEventRetentionDays: this.securityEventRetentionDays,
        logLevel: this.logLevel,
        version: this.version,
        buildNumber: this.buildNumber,
+@@ -299,6 +358,7 @@ class ServerSettings {
+   toJSONForBrowser() {
+     const json = this.toJSON()
+     delete json.tokenSecret
++    delete json.securityGotifyToken
+     delete json.authOpenIDClientID
+     delete json.authOpenIDClientSecret
+     delete json.authOpenIDMobileRedirectURIs
+@@ -308,6 +368,27 @@ class ServerSettings {
+     return json
+   }
+ 
++  get securitySettingsForAdmin() {
++    return {
++      securityEnabled: this.securityEnabled,
++      securityMaxFailedAttempts: this.securityMaxFailedAttempts,
++      securityWindowMinutes: this.securityWindowMinutes,
++      securityBanDurationMinutes: this.securityBanDurationMinutes,
++      securityTrustedProxies: this.securityTrustedProxies,
++      securityAllowlistIps: this.securityAllowlistIps,
++      securityVerifyCloudflareIp: this.securityVerifyCloudflareIp,
++      securityGotifyUrl: this.securityGotifyUrl,
++      hasGotifyToken: Boolean(this.securityGotifyToken),
++      securityNotifyOnBan: this.securityNotifyOnBan,
++      securityNotifyOnWarning: this.securityNotifyOnWarning,
++      securityWarningThreshold: this.securityWarningThreshold,
++      securityNotifyOnAdminFailure: this.securityNotifyOnAdminFailure,
++      securityNotifyOnAdminNewIp: this.securityNotifyOnAdminNewIp,
++      securityNotifyOnSpoofAttempt: this.securityNotifyOnSpoofAttempt,
++      securityEventRetentionDays: this.securityEventRetentionDays
++    }
++  }
++
+   get supportedAuthMethods() {
+     return ['local', 'openid']
+   }
 diff --git a/server/providers/Audible.js b/server/providers/Audible.js
 index cf1a15ff..6e4a320a 100644
 --- a/server/providers/Audible.js
@@ -10184,10 +12655,18 @@ index 6d14471b..5e8bea36 100644
  }
  module.exports = iTunes
 diff --git a/server/routers/ApiRouter.js b/server/routers/ApiRouter.js
-index 8afa652a..d5cc4d48 100644
+index 8afa652a..eb2c607d 100644
 --- a/server/routers/ApiRouter.js
 +++ b/server/routers/ApiRouter.js
-@@ -56,6 +56,7 @@ class ApiRouter {
+@@ -36,6 +36,7 @@ const MiscController = require('../controllers/MiscController')
+ const ShareController = require('../controllers/ShareController')
+ const StatsController = require('../controllers/StatsController')
+ const ApiKeyController = require('../controllers/ApiKeyController')
++const SecurityController = require('../controllers/SecurityController')
+ 
+ class ApiRouter {
+   constructor(Server) {
+@@ -56,6 +57,7 @@ class ApiRouter {
      /** @type {import('../managers/EmailManager')} */
      this.emailManager = Server.emailManager
      this.apiCacheManager = Server.apiCacheManager
@@ -10195,7 +12674,7 @@ index 8afa652a..d5cc4d48 100644
  
      this.router = express()
      this.router.disable('x-powered-by')
-@@ -89,6 +90,7 @@ class ApiRouter {
+@@ -89,6 +91,7 @@ class ApiRouter {
      this.router.patch('/libraries/:id/narrators/:narratorId', LibraryController.middleware.bind(this), LibraryController.updateNarrator.bind(this))
      this.router.delete('/libraries/:id/narrators/:narratorId', LibraryController.middleware.bind(this), LibraryController.removeNarrator.bind(this))
      this.router.get('/libraries/:id/matchall', LibraryController.middleware.bind(this), LibraryController.matchAll.bind(this))
@@ -10203,7 +12682,7 @@ index 8afa652a..d5cc4d48 100644
      this.router.post('/libraries/:id/scan', LibraryController.middleware.bind(this), LibraryController.scan.bind(this))
      this.router.get('/libraries/:id/recent-episodes', LibraryController.middleware.bind(this), LibraryController.getRecentEpisodes.bind(this))
      this.router.get('/libraries/:id/opml', LibraryController.middleware.bind(this), LibraryController.getOPMLFile.bind(this))
-@@ -96,6 +98,11 @@ class ApiRouter {
+@@ -96,6 +99,11 @@ class ApiRouter {
      this.router.post('/libraries/:id/remove-metadata', LibraryController.middleware.bind(this), LibraryController.removeAllMetadataFiles.bind(this))
      this.router.get('/libraries/:id/podcast-titles', LibraryController.middleware.bind(this), LibraryController.getPodcastTitles.bind(this))
      this.router.get('/libraries/:id/download', LibraryController.middleware.bind(this), LibraryController.downloadMultiple.bind(this))
@@ -10215,7 +12694,7 @@ index 8afa652a..d5cc4d48 100644
  
      //
      // Item Routes
-@@ -228,6 +235,7 @@ class ApiRouter {
+@@ -228,6 +236,7 @@ class ApiRouter {
      //
      this.router.get('/series/:id', SeriesController.middleware.bind(this), SeriesController.findOne.bind(this))
      this.router.patch('/series/:id', SeriesController.middleware.bind(this), SeriesController.update.bind(this))
@@ -10223,12 +12702,22 @@ index 8afa652a..d5cc4d48 100644
  
      //
      // Playback Session Routes
-@@ -336,6 +344,8 @@ class ApiRouter {
+@@ -336,6 +345,18 @@ class ApiRouter {
      //
      this.router.get('/stats/year/:year', StatsController.middleware.bind(this), StatsController.getAdminStatsForYear.bind(this))
      this.router.get('/stats/server', StatsController.middleware.bind(this), StatsController.getServerStats.bind(this))
 +    this.router.get('/stats/bandwidth', StatsController.middleware.bind(this), StatsController.getBandwidthStats.bind(this))
 +    this.router.delete('/stats/bandwidth', StatsController.middleware.bind(this), StatsController.clearBandwidthStats.bind(this))
++
++    //
++    // Security Routes (Admin and up)
++    //
++    this.router.get('/security/overview', SecurityController.middleware.bind(this), SecurityController.getOverview.bind(this))
++    this.router.patch('/security/settings', SecurityController.middleware.bind(this), SecurityController.updateSettings.bind(this))
++    this.router.post('/security/bans', SecurityController.middleware.bind(this), SecurityController.banIp.bind(this))
++    this.router.delete('/security/bans/:ip', SecurityController.middleware.bind(this), SecurityController.unbanIp.bind(this))
++    this.router.delete('/security/events', SecurityController.middleware.bind(this), SecurityController.clearEvents.bind(this))
++    this.router.post('/security/gotify/test', SecurityController.middleware.bind(this), SecurityController.testGotify.bind(this))
  
      //
      // API Key Routes
@@ -10517,6 +13006,465 @@ index 151c83e3..04f32f37 100644
        if (!shouldContinue) {
          isCanceled = true
          break
+diff --git a/server/utils/clientIp.js b/server/utils/clientIp.js
+new file mode 100644
+index 00000000..02a54e50
+--- /dev/null
++++ b/server/utils/clientIp.js
+@@ -0,0 +1,453 @@
++const net = require('net')
++const axios = require('axios')
++const Logger = require('../Logger')
++
++const DEFAULT_TRUSTED_PROXIES = '127.0.0.1, ::1, 192.168.61.249'
++
++// Official Cloudflare IPv4 ranges (https://www.cloudflare.com/ips-v4)
++const DEFAULT_CLOUDFLARE_IPV4_CIDRS = [
++  '173.245.48.0/20',
++  '103.21.244.0/22',
++  '103.22.200.0/22',
++  '103.31.4.0/22',
++  '141.101.64.0/18',
++  '108.162.192.0/18',
++  '190.93.240.0/20',
++  '188.114.96.0/20',
++  '197.234.240.0/22',
++  '198.41.128.0/17',
++  '162.158.0.0/15',
++  '104.16.0.0/13',
++  '104.24.0.0/14',
++  '172.64.0.0/13',
++  '131.0.72.0/22'
++]
++
++// Official Cloudflare IPv6 ranges (https://www.cloudflare.com/ips-v6)
++const DEFAULT_CLOUDFLARE_IPV6_CIDRS = [
++  '2400:cb00::/32',
++  '2606:4700::/32',
++  '2803:f800::/32',
++  '2405:b500::/32',
++  '2405:8100::/32',
++  '2a06:98c0::/29',
++  '2c0f:f248::/32'
++]
++
++let activeCloudflareIpv4Cidrs = [...DEFAULT_CLOUDFLARE_IPV4_CIDRS]
++let activeCloudflareIpv6Cidrs = [...DEFAULT_CLOUDFLARE_IPV6_CIDRS]
++
++/**
++ * Normalize an IP address string (handles ::ffff: IPv4-mapped IPv6, brackets, ports, zone IDs).
++ * @param {string|null|undefined} raw
++ * @returns {string}
++ */
++function normalizeIp(raw) {
++  if (!raw || typeof raw !== 'string') return ''
++  let ip = raw.trim()
++  if (!ip) return ''
++
++  // Strip surrounding brackets e.g. [::1]:1234 -> ::1
++  if (ip.startsWith('[')) {
++    const closeIdx = ip.indexOf(']')
++    if (closeIdx !== -1) {
++      ip = ip.slice(1, closeIdx)
++    }
++  } else if (ip.includes('.') && ip.includes(':') && !ip.startsWith('::')) {
++    // Handle IPv4 with port e.g. 203.0.113.5:54321
++    const parts = ip.split(':')
++    if (parts.length === 2 && net.isIPv4(parts[0])) {
++      ip = parts[0]
++    }
++  }
++
++  // Strip IPv6 zone index e.g. fe80::1%eth0
++  const zoneIdx = ip.indexOf('%')
++  if (zoneIdx !== -1) {
++    ip = ip.slice(0, zoneIdx)
++  }
++
++  ip = ip.toLowerCase()
++
++  // Strip IPv4-mapped IPv6 prefix ::ffff:
++  if (ip.startsWith('::ffff:')) {
++    const v4 = ip.slice(7)
++    if (net.isIPv4(v4)) {
++      ip = v4
++    }
++  }
++
++  return net.isIP(ip) ? ip : ''
++}
++
++/**
++ * Convert an IPv4 address to an unsigned 32-bit integer.
++ * @param {string} ip
++ * @returns {number|null}
++ */
++function ipv4ToInt(ip) {
++  if (!net.isIPv4(ip)) return null
++  const parts = ip.split('.').map(Number)
++  if (parts.length !== 4 || parts.some((n) => isNaN(n) || n < 0 || n > 255)) return null
++  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0
++}
++
++/**
++ * Parse an IPv6 address into a 128-bit BigInt.
++ * @param {string} ip
++ * @returns {bigint|null}
++ */
++function ipv6ToBigInt(ip) {
++  if (!net.isIPv6(ip)) return null
++
++  let expanded = ip.toLowerCase()
++  // Handle embedded IPv4 suffix e.g. ::ffff:192.0.2.128
++  const lastColon = expanded.lastIndexOf(':')
++  if (lastColon !== -1 && expanded.slice(lastColon + 1).includes('.')) {
++    const v4Int = ipv4ToInt(expanded.slice(lastColon + 1))
++    if (v4Int === null) return null
++    const hi = ((v4Int >>> 16) & 0xffff).toString(16)
++    const lo = (v4Int & 0xffff).toString(16)
++    expanded = `${expanded.slice(0, lastColon)}:${hi}:${lo}`
++  }
++
++  const halves = expanded.split('::')
++  if (halves.length > 2) return null
++
++  const left = halves[0] ? halves[0].split(':').filter(Boolean) : []
++  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : []
++  const missing = 8 - (left.length + right.length)
++  if (halves.length === 1 && left.length !== 8) return null
++  if (halves.length === 2 && missing < 0) return null
++
++  const groups = halves.length === 2 ? [...left, ...Array(missing).fill('0'), ...right] : left
++  if (groups.length !== 8) return null
++
++  let result = 0n
++  for (const g of groups) {
++    const val = parseInt(g, 16)
++    if (isNaN(val) || val < 0 || val > 0xffff) return null
++    result = (result << 16n) | BigInt(val)
++  }
++  return result
++}
++
++/**
++ * Match an IPv4 or IPv6 address against an exact IP or CIDR range.
++ * @param {string} ip
++ * @param {string} cidr
++ * @returns {boolean}
++ */
++function ipInCidr(ip, cidr) {
++  const normIp = normalizeIp(ip)
++  if (!normIp || !cidr || typeof cidr !== 'string') return false
++
++  const [rawRange, bitsStr] = cidr.trim().split('/')
++  const normRange = normalizeIp(rawRange)
++  if (!normRange) return false
++
++  if (bitsStr === undefined || bitsStr === '') {
++    return normIp === normRange
++  }
++
++  const bits = Number(bitsStr)
++  if (!Number.isInteger(bits) || bits < 0) return false
++
++  const ipVer = net.isIP(normIp)
++  const rangeVer = net.isIP(normRange)
++  if (ipVer !== rangeVer) return false
++
++  if (ipVer === 4) {
++    if (bits > 32) return false
++    const ipInt = ipv4ToInt(normIp)
++    const rangeInt = ipv4ToInt(normRange)
++    if (ipInt === null || rangeInt === null) return false
++    const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0
++    return (ipInt & mask) === (rangeInt & mask)
++  }
++
++  if (ipVer === 6) {
++    if (bits > 128) return false
++    const ipBig = ipv6ToBigInt(normIp)
++    const rangeBig = ipv6ToBigInt(normRange)
++    if (ipBig === null || rangeBig === null) return false
++    if (bits === 0) return true
++    const shift = BigInt(128 - bits)
++    return (ipBig >> shift) === (rangeBig >> shift)
++  }
++
++  return false
++}
++
++/**
++ * Parse a comma/whitespace-separated string or array into a normalized list of entries.
++ * @param {string|string[]|null|undefined} listOrCsv
++ * @returns {string[]}
++ */
++function parseIpList(listOrCsv) {
++  if (!listOrCsv) return []
++  if (Array.isArray(listOrCsv)) {
++    return listOrCsv.map((s) => String(s).trim()).filter(Boolean)
++  }
++  if (typeof listOrCsv === 'string') {
++    return listOrCsv
++      .split(/[,;\s]+/)
++      .map((s) => s.trim())
++      .filter(Boolean)
++  }
++  return []
++}
++
++/**
++ * Check whether an IP matches any IP or CIDR entry in a list/CSV.
++ * @param {string} ip
++ * @param {string|string[]|null|undefined} listOrCsv
++ * @returns {boolean}
++ */
++function isIpInList(ip, listOrCsv) {
++  const normIp = normalizeIp(ip)
++  if (!normIp) return false
++  const entries = parseIpList(listOrCsv)
++  for (const entry of entries) {
++    if (ipInCidr(normIp, entry)) return true
++  }
++  return false
++}
++
++/**
++ * Check if an IP belongs to Cloudflare's edge network ranges.
++ * @param {string} ip
++ * @returns {boolean}
++ */
++function isCloudflareIp(ip) {
++  const normIp = normalizeIp(ip)
++  if (!normIp) return false
++  if (net.isIPv4(normIp)) {
++    return activeCloudflareIpv4Cidrs.some((cidr) => ipInCidr(normIp, cidr))
++  }
++  if (net.isIPv6(normIp)) {
++    return activeCloudflareIpv6Cidrs.some((cidr) => ipInCidr(normIp, cidr))
++  }
++  return false
++}
++
++/**
++ * Refresh Cloudflare IPv4/IPv6 CIDR lists in background.
++ * @returns {Promise<boolean>}
++ */
++async function refreshCloudflareIps() {
++  try {
++    const [v4Res, v6Res] = await Promise.all([
++      axios.get('https://www.cloudflare.com/ips-v4', { timeout: 5000, responseType: 'text' }),
++      axios.get('https://www.cloudflare.com/ips-v6', { timeout: 5000, responseType: 'text' })
++    ])
++
++    const parseCidrs = (text, ver) =>
++      String(text || '')
++        .split(/\r?\n/)
++        .map((line) => line.trim())
++        .filter((line) => {
++          if (!line) return false
++          const [base, bits] = line.split('/')
++          if (ver === 4) return net.isIPv4(base) && (!bits || (Number(bits) >= 0 && Number(bits) <= 32))
++          return net.isIPv6(base) && (!bits || (Number(bits) >= 0 && Number(bits) <= 128))
++        })
++
++    const nextV4 = parseCidrs(v4Res.data, 4)
++    const nextV6 = parseCidrs(v6Res.data, 6)
++
++    if (nextV4.length >= 5 && nextV6.length >= 3) {
++      activeCloudflareIpv4Cidrs = nextV4
++      activeCloudflareIpv6Cidrs = nextV6
++      Logger.debug(`[clientIp] Refreshed Cloudflare IP ranges (${nextV4.length} IPv4, ${nextV6.length} IPv6)`)
++      return true
++    }
++    return false
++  } catch (error) {
++    Logger.debug(`[clientIp] Could not refresh Cloudflare IP ranges (using bundled list): ${error.message}`)
++    return false
++  }
++}
++
++/**
++ * Reset active Cloudflare CIDRs back to bundled defaults (mainly for tests).
++ */
++function resetCloudflareIps() {
++  activeCloudflareIpv4Cidrs = [...DEFAULT_CLOUDFLARE_IPV4_CIDRS]
++  activeCloudflareIpv6Cidrs = [...DEFAULT_CLOUDFLARE_IPV6_CIDRS]
++}
++
++/**
++ * Extract lowercase header map from an Express req or Socket.IO handshake.
++ * @param {any} reqOrHandshake
++ * @returns {Record<string, string>}
++ */
++function getHeadersMap(reqOrHandshake) {
++  const rawHeaders = reqOrHandshake?.headers || {}
++  const map = {}
++  for (const key of Object.keys(rawHeaders)) {
++    const val = rawHeaders[key]
++    if (typeof val === 'string') {
++      map[key.toLowerCase()] = val
++    } else if (Array.isArray(val) && val.length) {
++      map[key.toLowerCase()] = String(val[0])
++    }
++  }
++  return map
++}
++
++/**
++ * Sanitize short metadata header (e.g. CF-IPCountry, CF-Ray).
++ * @param {string|undefined} val
++ * @param {number} [maxLen=64]
++ * @returns {string|null}
++ */
++function sanitizeHeader(val, maxLen = 64) {
++  if (!val || typeof val !== 'string') return null
++  const clean = val.replace(/[\r\n\t]/g, '').trim()
++  return clean ? clean.slice(0, maxLen) : null
++}
++
++/**
++ * Resolve Synology's immediate peer IP from X-Real-IP or right-to-left X-Forwarded-For.
++ * Never trusts left-most X-Forwarded-For or X-Client-IP.
++ * @param {Record<string, string>} headers
++ * @param {string|string[]} trustedProxies
++ * @returns {string}
++ */
++function extractProxyPeerIp(headers, trustedProxies) {
++  const xRealIp = normalizeIp(headers['x-real-ip'])
++  if (xRealIp && !isIpInList(xRealIp, trustedProxies)) {
++    return xRealIp
++  }
++
++  const xff = headers['x-forwarded-for']
++  if (xff && typeof xff === 'string') {
++    const candidates = xff
++      .split(',')
++      .map((part) => normalizeIp(part))
++      .filter(Boolean)
++
++    // Walk right-to-left so spoofed left-side values injected by clients are ignored
++    for (let i = candidates.length - 1; i >= 0; i--) {
++      if (!isIpInList(candidates[i], trustedProxies)) {
++        return candidates[i]
++      }
++    }
++    if (candidates.length > 0) {
++      return candidates[candidates.length - 1]
++    }
++  }
++
++  return xRealIp || ''
++}
++
++/**
++ * Resolve the real client IP & proxy metadata from an Express Request or Socket.IO handshake.
++ *
++ * @param {any} reqOrHandshake
++ * @param {{ trustedProxies?: string|string[], verifyCloudflareIp?: boolean }} [options]
++ * @returns {{
++ *   ip: string,
++ *   rawSocketIp: string,
++ *   proxyPeerIp: string|null,
++ *   viaTrustedProxy: boolean,
++ *   viaCloudflare: boolean,
++ *   country: string|null,
++ *   cfRay: string|null,
++ *   spoofAttempt: boolean,
++ *   spoofedHeaderValue?: string
++ * }}
++ */
++function resolveClientIp(reqOrHandshake, options = {}) {
++  const rawAddr = reqOrHandshake?.socket?.remoteAddress || reqOrHandshake?.connection?.remoteAddress || reqOrHandshake?.address || ''
++  const rawSocketIp = normalizeIp(rawAddr)
++
++  const trustedProxies = options.trustedProxies ?? global.ServerSettings?.securityTrustedProxies ?? DEFAULT_TRUSTED_PROXIES
++  const verifyCloudflareIp = options.verifyCloudflareIp ?? global.ServerSettings?.securityVerifyCloudflareIp !== false
++
++  if (!rawSocketIp || !isIpInList(rawSocketIp, trustedProxies)) {
++    return {
++      ip: rawSocketIp || 'unknown',
++      rawSocketIp,
++      proxyPeerIp: null,
++      viaTrustedProxy: false,
++      viaCloudflare: false,
++      country: null,
++      cfRay: null,
++      spoofAttempt: false
++    }
++  }
++
++  const headers = getHeadersMap(reqOrHandshake)
++  const peerIp = extractProxyPeerIp(headers, trustedProxies)
++  const cfConnectingIp = normalizeIp(headers['cf-connecting-ip'])
++  const peerIsCloudflare = peerIp ? isCloudflareIp(peerIp) : false
++
++  if (cfConnectingIp && net.isIP(cfConnectingIp)) {
++    if (!verifyCloudflareIp || peerIsCloudflare) {
++      return {
++        ip: cfConnectingIp,
++        rawSocketIp,
++        proxyPeerIp: peerIp || null,
++        viaTrustedProxy: true,
++        viaCloudflare: true,
++        country: sanitizeHeader(headers['cf-ipcountry'], 16),
++        cfRay: sanitizeHeader(headers['cf-ray'], 64),
++        spoofAttempt: false
++      }
++    }
++
++    // Trusted proxy forwarded CF-Connecting-IP, but immediate peer was NOT Cloudflare
++    return {
++      ip: peerIp || rawSocketIp,
++      rawSocketIp,
++      proxyPeerIp: peerIp || null,
++      viaTrustedProxy: true,
++      viaCloudflare: false,
++      country: null,
++      cfRay: null,
++      spoofAttempt: true,
++      spoofedHeaderValue: cfConnectingIp
++    }
++  }
++
++  return {
++    ip: peerIp || rawSocketIp,
++    rawSocketIp,
++    proxyPeerIp: peerIp || null,
++    viaTrustedProxy: true,
++    viaCloudflare: false,
++    country: null,
++    cfRay: null,
++    spoofAttempt: false
++  }
++}
++
++/**
++ * Convenience helper returning just the verified client IP string.
++ * @param {any} reqOrHandshake
++ * @param {{ trustedProxies?: string|string[], verifyCloudflareIp?: boolean }} [options]
++ * @returns {string}
++ */
++function getRealClientIp(reqOrHandshake, options = {}) {
++  if (reqOrHandshake?.realClientInfo?.ip) {
++    return reqOrHandshake.realClientInfo.ip
++  }
++  return resolveClientIp(reqOrHandshake, options).ip
++}
++
++module.exports = {
++  DEFAULT_TRUSTED_PROXIES,
++  DEFAULT_CLOUDFLARE_IPV4_CIDRS,
++  DEFAULT_CLOUDFLARE_IPV6_CIDRS,
++  normalizeIp,
++  ipInCidr,
++  parseIpList,
++  isIpInList,
++  isCloudflareIp,
++  refreshCloudflareIps,
++  resetCloudflareIps,
++  resolveClientIp,
++  getRealClientIp
++}
 diff --git a/server/utils/queries/authorFilters.js b/server/utils/queries/authorFilters.js
 index 3d6bc7bd..4db2e2c0 100644
 --- a/server/utils/queries/authorFilters.js
@@ -12181,6 +15129,378 @@ index 00000000..812ee6ca
 +    expect(statsEmpty.breakdownTotalBytes).to.equal(0)
 +  })
 +})
+diff --git a/test/server/managers/SecurityManager.test.js b/test/server/managers/SecurityManager.test.js
+new file mode 100644
+index 00000000..91ee4546
+--- /dev/null
++++ b/test/server/managers/SecurityManager.test.js
+@@ -0,0 +1,366 @@
++const os = require('os')
++const { expect } = require('chai')
++const express = require('express')
++const http = require('http')
++const axios = require('axios')
++const sinon = require('sinon')
++const { Sequelize } = require('sequelize')
++
++const Database = require('../../../server/Database')
++const Logger = require('../../../server/Logger')
++const ServerSettings = require('../../../server/objects/settings/ServerSettings')
++const SecurityManager = require('../../../server/managers/SecurityManager')
++
++function listen(app) {
++  const server = http.createServer(app)
++  return new Promise((resolve) => {
++    server.listen(0, '127.0.0.1', () => {
++      resolve({ server, port: server.address().port })
++    })
++  })
++}
++
++function closeServer(server) {
++  return new Promise((resolve, reject) => {
++    server.close((err) => (err ? reject(err) : resolve()))
++  })
++}
++
++function httpRequest(port, path, { method = 'POST', headers = {}, body = '{}' } = {}) {
++  return new Promise((resolve, reject) => {
++    const hasBody = method !== 'GET' && method !== 'HEAD'
++    const reqHeaders = {
++      'User-Agent': 'security-test-client',
++      ...headers
++    }
++    if (hasBody) {
++      reqHeaders['Content-Type'] = 'application/json'
++      reqHeaders['Content-Length'] = Buffer.byteLength(body)
++    }
++    const req = http.request(
++      {
++        hostname: '127.0.0.1',
++        port,
++        path,
++        method,
++        headers: reqHeaders
++      },
++      (res) => {
++        let data = ''
++        res.on('data', (chunk) => {
++          data += chunk
++        })
++        res.on('end', () => {
++          resolve({ status: res.statusCode, body: data, headers: res.headers })
++        })
++      }
++    )
++    req.on('error', reject)
++    if (hasBody) {
++      req.write(body)
++    }
++    req.end()
++  })
++}
++
++function cfReq(clientIp, { country = 'AU', cfRay = 'ray-123', userAgent = 'Mozilla/5.0', path = '/login' } = {}) {
++  return {
++    socket: { remoteAddress: '::ffff:192.168.61.249' },
++    headers: {
++      'x-real-ip': '104.16.10.20',
++      'x-forwarded-for': `${clientIp}, 104.16.10.20`,
++      'cf-connecting-ip': clientIp,
++      'cf-ipcountry': country,
++      'cf-ray': cfRay,
++      'user-agent': userAgent
++    },
++    originalUrl: path
++  }
++}
++
++describe('SecurityManager', () => {
++  let sequelize
++  let securityManager
++  let axiosPostStub
++  let axiosGetStub
++
++  let prevMetadataPath
++
++  beforeEach(async () => {
++    prevMetadataPath = global.MetadataPath
++    global.MetadataPath = os.tmpdir()
++    sinon.stub(Logger, 'info')
++    sinon.stub(Logger, 'warn')
++    sinon.stub(Logger, 'error')
++    sinon.stub(Logger, 'debug')
++
++    axiosPostStub = sinon.stub(axios, 'post').resolves({ status: 200, data: { id: 1 } })
++    axiosGetStub = sinon.stub(axios, 'get').rejects(new Error('offline test'))
++
++    sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
++    sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
++    Database.sequelize = sequelize
++    await Database.buildModels()
++
++    const ss = new ServerSettings()
++    ss.securityEnabled = true
++    ss.securityMaxFailedAttempts = 6
++    ss.securityWindowMinutes = 15
++    ss.securityBanDurationMinutes = 60
++    ss.securityTrustedProxies = '127.0.0.1, ::1, 192.168.61.249'
++    ss.securityAllowlistIps = '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16'
++    ss.securityVerifyCloudflareIp = true
++    ss.securityGotifyUrl = 'http://192.168.61.225:8888'
++    ss.securityGotifyToken = 'test-gotify-secret'
++    ss.securityWarningThreshold = 3
++    Database.serverSettings = ss
++    global.ServerSettings = ss
++
++    securityManager = new SecurityManager()
++    securityManager.silentDelayEnabled = false
++    await securityManager.init()
++  })
++
++  afterEach(async () => {
++    if (securityManager) {
++      await securityManager.stop()
++    }
++    if (sequelize) {
++      await sequelize.close()
++    }
++    sinon.restore()
++    delete global.ServerSettings
++    Database.serverSettings = null
++    if (prevMetadataPath === undefined) delete global.MetadataPath
++    else global.MetadataPath = prevMetadataPath
++  })
++
++  it('tracks failed attempts by real client IP in a 15-minute sliding window and bans on attempt 6', async () => {
++    const attackerIp = '203.0.113.50'
++
++    for (let i = 1; i <= 5; i++) {
++      await securityManager.recordFailedLogin(cfReq(attackerIp), `user${i}`, 'Invalid password')
++      expect(securityManager.getActiveBan(attackerIp)).to.equal(null)
++    }
++
++    await securityManager.recordFailedLogin(cfReq(attackerIp), 'user6', 'Invalid password')
++
++    const ban = securityManager.getActiveBan(attackerIp)
++    expect(ban).to.exist
++    expect(ban.ip).to.equal(attackerIp)
++    expect(ban.failedAttempts).to.equal(6)
++    expect(ban.country).to.equal('AU')
++    expect(ban.usernamesTried).to.deep.equal(['user1', 'user2', 'user3', 'user4', 'user5', 'user6'])
++
++    // Verify persisted in SQLite
++    const dbBan = await Database.securityBanModel.findOne({ where: { ip: attackerIp } })
++    expect(dbBan).to.exist
++    expect(dbBan.failedAttempts).to.equal(6)
++  })
++
++  it('expires failures outside the 15-minute sliding window', async () => {
++    const clock = sinon.useFakeTimers({ now: 1_700_000_000_000, shouldAdvanceTime: false })
++    try {
++      const ip = '203.0.113.60'
++      for (let i = 0; i < 5; i++) {
++        await securityManager.recordFailedLogin(cfReq(ip), 'alice', 'Invalid password')
++      }
++      expect(securityManager.getActiveBan(ip)).to.equal(null)
++
++      // Advance 16 minutes -> previous 5 attempts expire out of sliding window
++      clock.tick(16 * 60 * 1000)
++      await securityManager.recordFailedLogin(cfReq(ip), 'alice', 'Invalid password')
++      expect(securityManager.getActiveBan(ip)).to.equal(null)
++      expect(securityManager.failureWindows.get(ip).timestamps).to.have.lengthOf(1)
++    } finally {
++      clock.restore()
++    }
++  })
++
++  it('silently rejects banned IPs on /login, /auth/refresh, /api/*, and Socket.IO with zero RateLimit headers', async () => {
++    const bannedIp = '198.51.100.88'
++    await securityManager.manualBanIp(bannedIp, { durationMinutes: 60, reason: 'test ban' })
++
++    const app = express()
++    app.use(securityManager.requestContextMiddleware.bind(securityManager))
++
++    let downstreamLoginCalled = false
++    app.post('/login', securityManager.loginBanGuardMiddleware.bind(securityManager), (req, res) => {
++      downstreamLoginCalled = true
++      res.status(200).json({ ok: true })
++    })
++
++    app.post('/auth/refresh', securityManager.refreshBanGuardMiddleware.bind(securityManager), (req, res) => {
++      res.status(200).json({ ok: true })
++    })
++
++    app.use('/api', securityManager.apiBanGuardMiddleware.bind(securityManager), (req, res) => {
++      res.status(200).json({ libraries: [] })
++    })
++
++    const { server, port } = await listen(app)
++    try {
++      // Simulate request arriving via localhost trusted proxy + Cloudflare peer
++      const proxyHeaders = {
++        'x-real-ip': '104.16.10.20',
++        'x-forwarded-for': `${bannedIp}, 104.16.10.20`,
++        'cf-connecting-ip': bannedIp,
++        'cf-ipcountry': 'RU'
++      }
++
++      const loginRes = await httpRequest(port, '/login', { method: 'POST', headers: proxyHeaders })
++      expect(loginRes.status).to.equal(401)
++      expect(loginRes.body).to.equal('Unauthorized')
++      expect(downstreamLoginCalled).to.equal(false)
++      expect(loginRes.headers['ratelimit-limit']).to.equal(undefined)
++      expect(loginRes.headers['retry-after']).to.equal(undefined)
++
++      const refreshRes = await httpRequest(port, '/auth/refresh', { method: 'POST', headers: proxyHeaders })
++      expect(refreshRes.status).to.equal(401)
++
++      const apiRes = await httpRequest(port, '/api/libraries', { method: 'GET', headers: proxyHeaders })
++      expect(apiRes.status).to.equal(401)
++
++      // Socket check
++      const socketBanned = securityManager.isSocketBanned({
++        handshake: {
++          address: '192.168.61.249',
++          headers: proxyHeaders
++        }
++      })
++      expect(socketBanned).to.equal(true)
++
++      // Legitimate unbanned IP passes cleanly
++      const legitHeaders = {
++        'x-real-ip': '104.16.10.20',
++        'x-forwarded-for': '203.0.113.10, 104.16.10.20',
++        'cf-connecting-ip': '203.0.113.10'
++      }
++      const legitLogin = await httpRequest(port, '/login', { method: 'POST', headers: legitHeaders })
++      expect(legitLogin.status).to.equal(200)
++      expect(downstreamLoginCalled).to.equal(true)
++    } finally {
++      await closeServer(server)
++    }
++  })
++
++  it('persists active bans across restarts and prunes expired bans on init', async () => {
++    const activeIp = '203.0.113.71'
++    const expiredIp = '203.0.113.72'
++    const now = Date.now()
++
++    await Database.securityBanModel.create({
++      ip: activeIp,
++      reason: 'Persisted ban',
++      failedAttempts: 6,
++      blockedCount: 2,
++      usernamesTried: ['admin'],
++      bannedAt: now - 1000,
++      expiresAt: now + 30 * 60 * 1000
++    })
++
++    await Database.securityBanModel.create({
++      ip: expiredIp,
++      reason: 'Expired ban',
++      failedAttempts: 6,
++      blockedCount: 0,
++      usernamesTried: ['root'],
++      bannedAt: now - 120 * 60 * 1000,
++      expiresAt: now - 1000
++    })
++
++    const freshManager = new SecurityManager()
++    await freshManager.init()
++    try {
++      expect(freshManager.getActiveBan(activeIp)).to.exist
++      expect(freshManager.getActiveBan(expiredIp)).to.equal(null)
++      const expiredRow = await Database.securityBanModel.findOne({ where: { ip: expiredIp } })
++      expect(expiredRow).to.equal(null)
++    } finally {
++      await freshManager.stop()
++    }
++  })
++
++  it('never bans allowlisted LAN, loopback, or NetBird 100.105.x.x IPs', async () => {
++    const allowlistedIps = ['192.168.61.50', '100.105.12.34', '127.0.0.1']
++
++    for (const ip of allowlistedIps) {
++      for (let i = 0; i < 8; i++) {
++        await securityManager.recordFailedLogin(
++          { socket: { remoteAddress: ip }, headers: {} },
++          'alice',
++          'Invalid password'
++        )
++      }
++      expect(securityManager.getActiveBan(ip)).to.equal(null)
++    }
++  })
++
++  it('fires Gotify alerts for early warning, root/admin target, bans, spoof attempts, and admin new-IP logins', async () => {
++    const ip = '203.0.113.99'
++
++    // 1. Root target triggers immediate alert on attempt #1
++    await securityManager.recordFailedLogin(cfReq(ip), 'root', 'Invalid password')
++    expect(axiosPostStub.calledOnce).to.equal(true)
++    expect(axiosPostStub.firstCall.args[0]).to.equal('http://192.168.61.225:8888/message')
++    expect(axiosPostStub.firstCall.args[2].headers['X-Gotify-Key']).to.equal('test-gotify-secret')
++    expect(axiosPostStub.firstCall.args[1].title).to.include('Admin Target')
++
++    // 2. Threshold warning at attempt #3 (non-admin username)
++    await securityManager.recordFailedLogin(cfReq(ip), 'bob', 'Invalid password')
++    await securityManager.recordFailedLogin(cfReq(ip), 'charlie', 'Invalid password')
++    expect(axiosPostStub.callCount).to.equal(2)
++    expect(axiosPostStub.secondCall.args[1].title).to.include('Warning')
++
++    // 3. Attempts 4, 5, 6 -> Ban alert at #6
++    await securityManager.recordFailedLogin(cfReq(ip), 'dave', 'Invalid password')
++    await securityManager.recordFailedLogin(cfReq(ip), 'eve', 'Invalid password')
++    await securityManager.recordFailedLogin(cfReq(ip), 'frank', 'Invalid password')
++    expect(axiosPostStub.callCount).to.equal(3)
++    expect(axiosPostStub.thirdCall.args[1].title).to.include('IP Banned')
++    expect(axiosPostStub.thirdCall.args[1].priority).to.equal(8)
++
++    // 4. Spoof attempt alert via requestContextMiddleware
++    const spoofReq = {
++      socket: { remoteAddress: '192.168.61.249' },
++      headers: {
++        'x-real-ip': '198.51.100.77',
++        'cf-connecting-ip': '127.0.0.1',
++        'user-agent': 'evil-bot'
++      },
++      originalUrl: '/login'
++    }
++    await new Promise((resolve) => securityManager.requestContextMiddleware(spoofReq, {}, resolve))
++    // Give non-blocking alert promise a tick
++    await new Promise((resolve) => setTimeout(resolve, 10))
++    expect(axiosPostStub.callCount).to.equal(4)
++    expect(axiosPostStub.getCall(3).args[1].title).to.include('Spoof')
++
++    // 5. Admin login from brand-new IP triggers alert once, not twice
++    const adminUser = { id: 'admin-1', username: 'Cobolt78', type: 'admin', isAdminOrUp: true }
++    await securityManager.recordSuccessfulLogin(cfReq('125.253.24.50'), adminUser)
++    expect(axiosPostStub.callCount).to.equal(5)
++    expect(axiosPostStub.getCall(4).args[1].title).to.include('Admin Login from New IP')
++
++    await securityManager.recordSuccessfulLogin(cfReq('125.253.24.50'), adminUser)
++    expect(axiosPostStub.callCount).to.equal(5)
++  })
++
++  it('supports manual unban and never leaks securityGotifyToken in overview or toJSONForBrowser', async () => {
++    const ip = '203.0.113.120'
++    await securityManager.manualBanIp(ip, { durationMinutes: 60, reason: 'manual test', actorUsername: 'Cobolt78' })
++    expect(securityManager.getActiveBan(ip)).to.exist
++
++    const overview = await securityManager.getOverview()
++    expect(overview.kpis.activeBansCount).to.equal(1)
++    expect(overview.settings.hasGotifyToken).to.equal(true)
++    expect(overview.settings.securityGotifyToken).to.equal(undefined)
++
++    const browserSettings = Database.serverSettings.toJSONForBrowser()
++    expect(browserSettings.securityGotifyToken).to.equal(undefined)
++
++    const unbanned = await securityManager.unbanIp(ip, 'Cobolt78')
++    expect(unbanned).to.equal(true)
++    expect(securityManager.getActiveBan(ip)).to.equal(null)
++  })
++})
 diff --git a/test/server/managers/SeriesProviderManager.test.js b/test/server/managers/SeriesProviderManager.test.js
 new file mode 100644
 index 00000000..181baecc
@@ -13730,5 +17050,144 @@ index 00000000..513ec7b4
 +    expect(searchStub.calledOnce).to.be.true
 +    expect(libraryItem.media.narrators).to.deep.equal(['Updated Narrator'])
 +    expect(libraryItem.media.title).to.equal('Original Title')
++  })
++})
+diff --git a/test/server/utils/clientIp.test.js b/test/server/utils/clientIp.test.js
+new file mode 100644
+index 00000000..941c34b9
+--- /dev/null
++++ b/test/server/utils/clientIp.test.js
+@@ -0,0 +1,133 @@
++const { expect } = require('chai')
++const {
++  normalizeIp,
++  ipInCidr,
++  isIpInList,
++  isCloudflareIp,
++  resolveClientIp,
++  getRealClientIp
++} = require('../../../server/utils/clientIp')
++
++describe('clientIp utility', () => {
++  it('normalizes IPv4, IPv4-mapped IPv6, brackets, ports, and zone IDs', () => {
++    expect(normalizeIp('::ffff:192.168.61.249')).to.equal('192.168.61.249')
++    expect(normalizeIp('203.0.113.5:54321')).to.equal('203.0.113.5')
++    expect(normalizeIp('[2001:db8::1]:443')).to.equal('2001:db8::1')
++    expect(normalizeIp('fe80::1%eth0')).to.equal('fe80::1')
++    expect(normalizeIp('not-an-ip')).to.equal('')
++  })
++
++  it('matches IPv4 and IPv6 CIDRs including NetBird and LAN ranges', () => {
++    expect(ipInCidr('192.168.61.50', '192.168.61.0/24')).to.equal(true)
++    expect(ipInCidr('192.168.62.50', '192.168.61.0/24')).to.equal(false)
++    expect(ipInCidr('100.105.42.7', '100.105.0.0/16')).to.equal(true)
++    expect(ipInCidr('100.106.42.7', '100.105.0.0/16')).to.equal(false)
++    expect(ipInCidr('::1', '::1')).to.equal(true)
++    expect(ipInCidr('2606:4700:10::5', '2606:4700::/32')).to.equal(true)
++    expect(isIpInList('::ffff:100.105.1.2', '192.168.61.0/24, 127.0.0.1, ::1, 100.105.0.0/16')).to.equal(true)
++  })
++
++  it('ignores all spoofed forwarded headers on direct untrusted connections', () => {
++    const req = {
++      socket: { remoteAddress: '198.51.100.99' },
++      headers: {
++        'x-client-ip': '127.0.0.1',
++        'x-forwarded-for': '1.2.3.4, 104.16.10.20',
++        'x-real-ip': '104.16.10.20',
++        'cf-connecting-ip': '5.6.7.8',
++        'cf-ipcountry': 'AU'
++      }
++    }
++
++    const info = resolveClientIp(req, { trustedProxies: '127.0.0.1, ::1, 192.168.61.249' })
++    expect(info.ip).to.equal('198.51.100.99')
++    expect(info.viaTrustedProxy).to.equal(false)
++    expect(info.viaCloudflare).to.equal(false)
++    expect(info.spoofAttempt).to.equal(false)
++  })
++
++  it('trusts CF-Connecting-IP when via Synology and Cloudflare IPv4 peer while ignoring spoofed X-Client-IP/left-XFF', () => {
++    const req = {
++      socket: { remoteAddress: '::ffff:192.168.61.249' },
++      headers: {
++        'x-client-ip': '9.9.9.9',
++        'x-forwarded-for': '8.8.8.8, 203.0.113.45, 104.16.10.20',
++        'x-real-ip': '104.16.10.20',
++        'cf-connecting-ip': '203.0.113.45',
++        'cf-ipcountry': 'AU',
++        'cf-ray': '89abc-SYD'
++      }
++    }
++
++    const info = resolveClientIp(req, {
++      trustedProxies: '127.0.0.1, ::1, 192.168.61.249',
++      verifyCloudflareIp: true
++    })
++    expect(info.ip).to.equal('203.0.113.45')
++    expect(info.viaTrustedProxy).to.equal(true)
++    expect(info.viaCloudflare).to.equal(true)
++    expect(info.country).to.equal('AU')
++    expect(info.cfRay).to.equal('89abc-SYD')
++    expect(info.spoofAttempt).to.equal(false)
++    expect(getRealClientIp(req)).to.equal('203.0.113.45')
++  })
++
++  it('trusts CF-Connecting-IP when Cloudflare peer is IPv6', () => {
++    expect(isCloudflareIp('2606:4700:4700::1111')).to.equal(true)
++    const req = {
++      socket: { remoteAddress: '192.168.61.249' },
++      headers: {
++        'x-forwarded-for': '198.51.100.12, 2606:4700:4700::1111',
++        'cf-connecting-ip': '198.51.100.12',
++        'cf-ipcountry': 'US'
++      }
++    }
++
++    const info = resolveClientIp(req, {
++      trustedProxies: '127.0.0.1, ::1, 192.168.61.249',
++      verifyCloudflareIp: true
++    })
++    expect(info.ip).to.equal('198.51.100.12')
++    expect(info.viaCloudflare).to.equal(true)
++    expect(info.spoofAttempt).to.equal(false)
++  })
++
++  it('rejects forged CF-Connecting-IP from a non-Cloudflare peer behind Synology and flags spoofAttempt', () => {
++    const req = {
++      socket: { remoteAddress: '192.168.61.249' },
++      headers: {
++        'x-forwarded-for': '1.1.1.1, 198.51.100.77',
++        'x-real-ip': '198.51.100.77',
++        'cf-connecting-ip': '127.0.0.1',
++        'cf-ipcountry': 'AU'
++      }
++    }
++
++    const info = resolveClientIp(req, {
++      trustedProxies: '127.0.0.1, ::1, 192.168.61.249',
++      verifyCloudflareIp: true
++    })
++    expect(info.ip).to.equal('198.51.100.77')
++    expect(info.viaTrustedProxy).to.equal(true)
++    expect(info.viaCloudflare).to.equal(false)
++    expect(info.spoofAttempt).to.equal(true)
++    expect(info.spoofedHeaderValue).to.equal('127.0.0.1')
++    expect(info.country).to.equal(null)
++  })
++
++  it('resolves LAN peer cleanly when hitting Synology without Cloudflare headers', () => {
++    const req = {
++      socket: { remoteAddress: '192.168.61.249' },
++      headers: {
++        'x-real-ip': '192.168.61.55',
++        'x-forwarded-for': '192.168.61.55'
++      }
++    }
++
++    const info = resolveClientIp(req, { trustedProxies: '127.0.0.1, ::1, 192.168.61.249' })
++    expect(info.ip).to.equal('192.168.61.55')
++    expect(info.viaTrustedProxy).to.equal(true)
++    expect(info.viaCloudflare).to.equal(false)
++    expect(info.spoofAttempt).to.equal(false)
 +  })
 +})

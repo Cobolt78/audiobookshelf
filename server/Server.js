@@ -41,6 +41,7 @@ const BinaryManager = require('./managers/BinaryManager')
 const ShareManager = require('./managers/ShareManager')
 const SeriesProviderManager = require('./managers/SeriesProviderManager')
 const BandwidthManager = require('./managers/BandwidthManager')
+const SecurityManager = require('./managers/SecurityManager')
 const LibraryScanner = require('./scanner/LibraryScanner')
 
 //Import the main Passport and Express-Session library
@@ -141,6 +142,7 @@ class Server {
     this.apiCacheManager = new ApiCacheManager()
     this.binaryManager = new BinaryManager()
     this.bandwidthManager = new BandwidthManager(this)
+    this.securityManager = new SecurityManager(this)
     this.seriesProviderManager = SeriesProviderManager
 
     // Routers
@@ -214,6 +216,7 @@ class Server {
     await this.cronManager.init(libraries)
     this.apiCacheManager.init()
     this.bandwidthManager.init()
+    await this.securityManager.init()
 
     if (Database.serverSettings.scannerDisableWatcher) {
       Logger.info(`[Server] Watcher is disabled`)
@@ -265,6 +268,9 @@ class Server {
     await this.init()
 
     const app = express()
+
+    // Resolve spoof-proof real client IP and flag origin-bypass / spoof attempts
+    app.use(this.securityManager.requestContextMiddleware.bind(this.securityManager))
 
     // Track outgoing bandwidth per request / user
     app.use(this.bandwidthManager.middleware.bind(this.bandwidthManager))
@@ -349,7 +355,7 @@ class Server {
     // Skip body parsing for internal-api routes so Next.js receives the unread request stream
     router.use(/^(?!\/internal-api).*/, express.urlencoded({ extended: true, limit: '5mb' }), express.json({ limit: '10mb' }))
 
-    router.use('/api', this.auth.ifAuthNeeded(this.authMiddleware.bind(this)), this.apiRouter.router)
+    router.use('/api', this.securityManager.apiBanGuardMiddleware.bind(this.securityManager), this.auth.ifAuthNeeded(this.authMiddleware.bind(this)), this.apiRouter.router)
     router.use('/hls', this.hlsRouter.router)
     router.use('/public', this.publicRouter.router)
 
@@ -561,6 +567,9 @@ class Server {
     Logger.info('=== Stopping Server ===')
     if (this.bandwidthManager) {
       await this.bandwidthManager.stop()
+    }
+    if (this.securityManager) {
+      await this.securityManager.stop()
     }
     Watcher.close()
     Logger.info('[Server] Watcher Closed')

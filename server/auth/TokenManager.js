@@ -4,7 +4,7 @@ const uuid = require('uuid')
 const Database = require('../Database')
 const Logger = require('../Logger')
 
-const requestIp = require('../libs/requestIp')
+const { getRealClientIp } = require('../utils/clientIp')
 const jwt = require('../libs/jsonwebtoken')
 const { isRequestSecure } = require('../utils/requestUtils')
 
@@ -180,7 +180,7 @@ class TokenManager {
    * @returns {Promise<{ accessToken:string, refreshToken:string, session:import('../models/Session') }>}
    */
   async createTokensAndSession(user, req) {
-    const ipAddress = requestIp.getClientIp(req)
+    const ipAddress = getRealClientIp(req)
     const userAgent = req.headers['user-agent']
     const accessToken = this.generateTempAccessToken(user)
     const refreshToken = this.generateRefreshToken(user)
