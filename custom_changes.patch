@@ -1,9 +1,9 @@
 diff --git a/CUSTOM_MODIFICATIONS.md b/CUSTOM_MODIFICATIONS.md
 new file mode 100644
-index 00000000..6be7f12d
+index 00000000..cef592fa
 --- /dev/null
 +++ b/CUSTOM_MODIFICATIONS.md
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,614 @@
 +# Audiobookshelf Custom Modifications (`v2.39.0-custom`)
 +
 +This document tracks all custom features, fixes, and architectural modifications made to Audiobookshelf in the `Cobolt78/audiobookshelf` repository.
@@ -463,12 +463,12 @@ index 00000000..6be7f12d
 +| `client/strings/en-us.json` | English string localizations for scan actions, selective match, series badges, and tooltips |
 +| `server/scanner/Scanner.js` | Quick match item update path, selective field matching, ASIN/ISBN skip override, and reconciliation hook |
 +| `test/server/scanner/SelectiveMatch.test.js` | Automated unit tests for selective field matching, strict ignore, and ASIN/ISBN skip override |
-+| `server/Auth.js` | Pre-limiter silent ban guard middleware on `/login` and `/auth/refresh` |
++| `server/Auth.js` | Pre-limiter silent ban guard middleware on `/login` and `/auth/refresh` plus failed refresh token tracking |
 +| `server/Database.js` | Registered Bandwidth, SeriesProviderEntry, SecurityBan, and SecurityEvent models, schema sync, and idempotent column verification |
-+| `server/Server.js` | Global real-IP context middleware, `/api` silent ban guard, bandwidth middleware, and shutdown flush |
-+| `server/SocketAuthority.js` | Socket.IO `auth` silent ban check for banned real client IPs |
-+| `server/auth/LocalAuthStrategy.js` | Spoof-proof real IP logging and SecurityManager failed/successful login hooks |
-+| `server/auth/TokenManager.js` | Spoof-proof real client IP recording for created sessions |
++| `server/Server.js` | Global real-IP context middleware, `/api` silent ban guard, HTTP security headers, hardened session cookie, bandwidth middleware, and shutdown flush |
++| `server/SocketAuthority.js` | Socket.IO `auth` silent ban check, same-origin/mobile CORS & `allowRequest` validation, 15s unauth socket timeout, and `canUpdate` check on cover search |
++| `server/auth/LocalAuthStrategy.js` | Spoof-proof real IP logging, bcrypt cost 12 with transparent hash upgrade-on-login, dummy compare on missing/inactive users, and SecurityManager hooks |
++| `server/auth/TokenManager.js` | Spoof-proof real client IP recording for created sessions and logout cleanup of `lastRefreshToken` grace tokens |
 +| `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, uncapped category search, and tag access filtering |
 +| `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
 +| `server/controllers/SecurityController.js` | Admin-only REST controller for security overview, settings, manual ban/unban, event clearing, and Gotify test alerts |
@@ -509,6 +509,9 @@ index 00000000..6be7f12d
 +| `server/utils/queries/seriesFilters.js` | Series completion filters (Has Missing, Complete, Has Upcoming) and sorting |
 +| `test/server/controllers/LibrarySearch.test.js` | Automated unit tests for LibraryController.search limit=0 and category filtering |
 +| `test/server/controllers/SeriesProviderEndpoints.test.js` | Automated unit tests for series provider endpoints and completion filters |
++| `test/server/SocketAuthority.test.js` | Automated unit tests for Socket.IO origin validation and cover search permissions |
++| `test/server/auth/LocalAuthStrategy.test.js` | Automated unit tests for bcrypt cost 12 hashing, transparent `$2a$08$` upgrade, and dummy compare timing protection |
++| `test/server/auth/TokenManager.test.js` | Automated unit tests for JWT validation, session rotation, and logout cleanup of `lastRefreshToken` |
 +| `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
 +| `test/server/managers/SecurityManager.test.js` | Automated unit tests for sliding-window brute-force detection, silent bans, persistence, allowlist, and Gotify alerts |
 +| `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
@@ -583,6 +586,38 @@ index 00000000..6be7f12d
 +* `client/pages/config.vue`
 +* `test/server/utils/clientIp.test.js`
 +* `test/server/managers/SecurityManager.test.js`
++
++---
++
++## 18. Server, Cookie, Socket.IO & Authentication Hardening (Phase 2)
++
++### Summary
++1. **HTTP Security Headers & Session Cookie Hardening (`server/Server.js`)**:
++   - Added `X-Content-Type-Options: nosniff`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`, `X-Permitted-Cross-Domain-Policies: none`, and `X-Frame-Options: SAMEORIGIN` (paired with `Content-Security-Policy: frame-ancestors 'self'` when `allowIframe` is disabled).
++   - Hardened `express-session` cookies with `httpOnly: true` and `sameSite: 'lax'`.
++2. **Bcrypt Cost 12, Silent Hash Upgrade & Timing-Safe Login (`server/auth/LocalAuthStrategy.js`)**:
++   - Raised `BCRYPT_ROUNDS` from `8` to `12` for all newly hashed passwords.
++   - Added transparent re-hashing on successful login whenever a stored `$2a$08$` hash is encountered, upgrading user hashes seamlessly without password resets.
++   - Added a constant-time dummy `bcrypt.compare` against a valid cost-12 hash for missing, inactive, or passwordless non-root accounts to eliminate username enumeration via response timing.
++3. **Socket.IO Hardening (`server/SocketAuthority.js`)**:
++   - Replaced wildcard `cors: { origin: '*' }` with `isSocketOriginAllowed(req)` (`cors` + `allowRequest`), permitting native mobile apps without an `Origin` header, same-origin web hosts (`host` / `x-forwarded-host`), `capacitor://localhost`, `http/https://localhost`, and `ServerSettings.allowedOrigins`.
++   - Added a 15-second timeout disconnecting unauthenticated sockets that fail to complete `auth`.
++   - Restricted `handleCoverSearch` to users with `canUpdate` or `isAdminOrUp` privileges.
++4. **Logout Token Cleanup & Refresh Brute-Force Protection (`server/auth/TokenManager.js`, `server/Auth.js`, `server/managers/SecurityManager.js`)**:
++   - Updated `TokenManager.invalidateRefreshToken` to delete sessions matching either `refreshToken` or `lastRefreshToken` so rotated grace tokens cannot be replayed after logout.
++   - Added `SecurityManager.recordFailedRefresh` (sharing `recordAuthFailure` sliding-window tracking with `recordFailedLogin`) to rate-limit/ban repeated malformed refresh token attempts on `POST /auth/refresh` while ignoring normal expired-session tokens.
++
++### Modified / New Files:
++* `server/Server.js`
++* `server/auth/LocalAuthStrategy.js`
++* `server/SocketAuthority.js`
++* `server/auth/TokenManager.js`
++* `server/Auth.js`
++* `server/managers/SecurityManager.js`
++* `test/server/auth/LocalAuthStrategy.test.js`
++* `test/server/auth/TokenManager.test.js`
++* `test/server/managers/SecurityManager.test.js`
++* `test/server/SocketAuthority.test.js`
 diff --git a/GEMINI.md b/GEMINI.md
 new file mode 100644
 index 00000000..466d46bd
@@ -5292,7 +5327,7 @@ index d9d6325e..b7f9caf1 100644
    "ToastItemDeletedSuccess": "Deleted item",
    "ToastItemDetailsUpdateSuccess": "Item details updated",
 diff --git a/server/Auth.js b/server/Auth.js
-index a6f24b81..5a30f724 100644
+index a6f24b81..f2e9cdee 100644
 --- a/server/Auth.js
 +++ b/server/Auth.js
 @@ -312,6 +312,20 @@ class Auth {
@@ -5334,6 +5369,14 @@ index a6f24b81..5a30f724 100644
        let refreshToken = req.cookies.refresh_token
  
        // If x-refresh-token header is present, use it instead of the cookie
+@@ -349,6 +363,7 @@ class Auth {
+ 
+       const refreshResponse = await this.tokenManager.handleRefreshToken(refreshToken, req, res)
+       if (refreshResponse.error) {
++        global.Server?.securityManager?.recordFailedRefresh(req, refreshResponse.error)?.catch?.(() => {})
+         return res.status(401).json({ error: refreshResponse.error })
+       }
+ 
 diff --git a/server/Database.js b/server/Database.js
 index 50ff714e..811f565e 100644
 --- a/server/Database.js
@@ -5451,7 +5494,7 @@ index 50ff714e..811f565e 100644
     * Compare two server versions
     * @param {string} v1
 diff --git a/server/Server.js b/server/Server.js
-index eeb737d0..5ee4c390 100644
+index eeb737d0..86de0fde 100644
 --- a/server/Server.js
 +++ b/server/Server.js
 @@ -39,6 +39,9 @@ const CronManager = require('./managers/CronManager')
@@ -5491,7 +5534,7 @@ index eeb737d0..5ee4c390 100644
  
      if (Database.serverSettings.scannerDisableWatcher) {
        Logger.info(`[Server] Watcher is disabled`)
-@@ -260,6 +269,12 @@ class Server {
+@@ -260,10 +269,21 @@ class Server {
  
      const app = express()
  
@@ -5502,9 +5545,27 @@ index eeb737d0..5ee4c390 100644
 +    app.use(this.bandwidthManager.middleware.bind(this.bandwidthManager))
 +
      app.use((req, res, next) => {
++      res.setHeader('X-Content-Type-Options', 'nosniff')
++      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
++      res.setHeader('X-Permitted-Cross-Domain-Policies', 'none')
++
        if (!global.ServerSettings.allowIframe) {
          // Prevent clickjacking by disallowing iframes
-@@ -340,7 +355,7 @@ class Server {
+         res.setHeader('Content-Security-Policy', "frame-ancestors 'self'")
++        res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+       }
+ 
+       // Security: Prevent referrer leakage to protect against token exposure
+@@ -306,6 +326,8 @@ class Server {
+         resave: false,
+         saveUninitialized: false,
+         cookie: {
++          httpOnly: true,
++          sameSite: 'lax',
+           // also send the cookie if were are not on https (not every use has https)
+           secure: false
+         },
+@@ -340,7 +362,7 @@ class Server {
      // Skip body parsing for internal-api routes so Next.js receives the unread request stream
      router.use(/^(?!\/internal-api).*/, express.urlencoded({ extended: true, limit: '5mb' }), express.json({ limit: '10mb' }))
  
@@ -5513,7 +5574,7 @@ index eeb737d0..5ee4c390 100644
      router.use('/hls', this.hlsRouter.router)
      router.use('/public', this.publicRouter.router)
  
-@@ -550,6 +565,12 @@ class Server {
+@@ -550,6 +572,12 @@ class Server {
     */
    async stop() {
      Logger.info('=== Stopping Server ===')
@@ -5527,10 +5588,99 @@ index eeb737d0..5ee4c390 100644
      Logger.info('[Server] Watcher Closed')
      await SocketAuthority.close()
 diff --git a/server/SocketAuthority.js b/server/SocketAuthority.js
-index 24a0634b..380c068e 100644
+index 24a0634b..b3b50579 100644
 --- a/server/SocketAuthority.js
 +++ b/server/SocketAuthority.js
-@@ -271,6 +271,10 @@ class SocketAuthority {
+@@ -151,13 +151,52 @@ class SocketAuthority {
+     this.socketIoServers = []
+   }
+ 
++  /**
++   * Validate whether a Socket.IO HTTP handshake origin is allowed.
++   * Native mobile apps send no Origin header and are allowed.
++   * @param {import('http').IncomingMessage} req
++   * @returns {boolean}
++   */
++  isSocketOriginAllowed(req) {
++    if (global.AllowCors || Logger.isDev) return true
++
++    const origin = req?.headers?.origin
++    if (!origin) return true
++
++    const configuredOrigins = Array.isArray(global.ServerSettings?.allowedOrigins) ? global.ServerSettings.allowedOrigins : []
++    const explicitlyAllowed = ['capacitor://localhost', 'http://localhost', 'https://localhost', ...configuredOrigins]
++    if (explicitlyAllowed.includes(origin)) return true
++
++    try {
++      const originHost = new URL(origin).host.toLowerCase()
++      const rawHostHeader = req.headers['x-forwarded-host'] || req.headers.host || ''
++      const requestHost = String(rawHostHeader).split(',')[0].trim().toLowerCase()
++      if (requestHost && originHost === requestHost) {
++        return true
++      }
++    } catch {
++      return false
++    }
++
++    return false
++  }
++
+   initialize(Server) {
+     this.Server = Server
+ 
+     const socketIoOptions = {
+-      cors: {
+-        origin: '*',
+-        methods: ['GET', 'POST']
++      cors: (req, callback) => {
++        callback(null, {
++          origin: this.isSocketOriginAllowed(req),
++          methods: ['GET', 'POST']
++        })
++      },
++      allowRequest: (req, callback) => {
++        if (!this.isSocketOriginAllowed(req)) {
++          Logger.warn(`[SocketAuthority] Blocked socket request from disallowed origin "${req.headers?.origin}"`)
++          return callback('Origin not allowed', false)
++        }
++        callback(null, true)
+       }
+     }
+ 
+@@ -175,10 +214,20 @@ class SocketAuthority {
+ 
+     this.socketIoServers.forEach((io) => {
+       io.on('connection', (socket) => {
++        const authTimeout = setTimeout(() => {
++          const current = this.clients[socket.id]
++          if (current && !current.user) {
++            Logger.warn(`[SocketAuthority] Disconnecting unauthenticated socket ${socket.id} after auth timeout`)
++            socket.disconnect(true)
++          }
++        }, 15000)
++        if (authTimeout.unref) authTimeout.unref()
++
+         this.clients[socket.id] = {
+           id: socket.id,
+           socket,
+-          connected_at: Date.now()
++          connected_at: Date.now(),
++          authTimeout
+         }
+         socket.sheepClient = this.clients[socket.id]
+ 
+@@ -218,6 +267,10 @@ class SocketAuthority {
+           Logger.removeSocketListener(socket.id)
+ 
+           const _client = this.clients[socket.id]
++          if (_client?.authTimeout) {
++            clearTimeout(_client.authTimeout)
++            _client.authTimeout = null
++          }
+           if (!_client) {
+             Logger.warn(`[SocketAuthority] Socket ${socket.id} disconnect, no client (Reason: ${reason})`)
+           } else if (!_client.user) {
+@@ -271,6 +324,10 @@ class SocketAuthority {
     * @param {string} token JWT
     */
    async authenticateSocket(socket, token) {
@@ -5541,20 +5691,69 @@ index 24a0634b..380c068e 100644
      // we don't use passport to authenticate the jwt we get over the socket connection.
      // it's easier to directly verify/decode it.
      const token_data = TokenManager.validateAccessToken(token)
+@@ -349,6 +406,10 @@ class SocketAuthority {
+     }
+ 
+     client.user = user
++    if (client.authTimeout) {
++      clearTimeout(client.authTimeout)
++      client.authTimeout = null
++    }
+     this.adminEmitter('user_online', client.user.toJSONForPublic(this.Server.playbackSessionManager.sessions))
+ 
+     // Update user lastSeen without firing sequelize bulk update hooks
+@@ -389,6 +450,14 @@ class SocketAuthority {
+       })
+       return
+     }
++    if (!client.user.canUpdate && !client.user.isAdminOrUp) {
++      Logger.warn(`[SocketAuthority] User "${client.user.username}" attempted cover search without update permission`)
++      socket.emit('cover_search_error', {
++        requestId: payload.requestId,
++        error: 'Forbidden'
++      })
++      return
++    }
+ 
+     const { requestId, title, author, provider, podcast } = payload
+ 
 diff --git a/server/auth/LocalAuthStrategy.js b/server/auth/LocalAuthStrategy.js
-index 6602c18f..d86828cd 100644
+index 6602c18f..abed9864 100644
 --- a/server/auth/LocalAuthStrategy.js
 +++ b/server/auth/LocalAuthStrategy.js
-@@ -4,7 +4,7 @@ const Database = require('../Database')
+@@ -4,7 +4,22 @@ const Database = require('../Database')
  const Logger = require('../Logger')
  
  const bcrypt = require('../libs/bcryptjs')
 -const requestIp = require('../libs/requestIp')
 +const { getRealClientIp } = require('../utils/clientIp')
++
++const BCRYPT_ROUNDS = 12
++// Pre-computed valid cost-12 hash used for constant-time dummy compare on missing/inactive users
++const DUMMY_BCRYPT_HASH = '$2a$12$VPJDdyZa9CZ7sxCp9.j7gO3flUFHNNWfvGHUtazq6D4/frervP/8O'
++
++/**
++ * Parse bcrypt work factor from a modular crypt hash string.
++ * @param {string} hash
++ * @returns {number}
++ */
++function getBcryptCost(hash) {
++  if (typeof hash !== 'string') return 0
++  const match = hash.match(/^\$2[aby]\$(\d{2})\$/)
++  return match ? parseInt(match[1], 10) : 0
++}
  
  /**
   * Local authentication strategy using username/password
-@@ -77,7 +77,8 @@ class LocalAuthStrategy {
+@@ -59,6 +74,7 @@ class LocalAuthStrategy {
+     const user = await Database.userModel.getUserByUsername(username.toLowerCase())
+ 
+     if (!user?.isActive) {
++      await bcrypt.compare(password, DUMMY_BCRYPT_HASH)
+       if (user) {
+         this.logFailedLoginAttempt(req, user.username, 'User is not active')
+       } else {
+@@ -77,11 +93,13 @@ class LocalAuthStrategy {
          return
        }
        // approve login
@@ -5564,9 +5763,27 @@ index 6602c18f..d86828cd 100644
  
        done(null, user)
        return
-@@ -91,7 +92,8 @@ class LocalAuthStrategy {
+     } else if (!user.pash) {
++      await bcrypt.compare(password, DUMMY_BCRYPT_HASH)
+       this.logFailedLoginAttempt(req, user.username, 'User has no password set. Might have been created with OpenID')
+       done(null, null)
+       return
+@@ -90,8 +108,21 @@ class LocalAuthStrategy {
+     // Check password match
      const compare = await bcrypt.compare(password, user.pash)
      if (compare) {
++      if (getBcryptCost(user.pash) < BCRYPT_ROUNDS) {
++        try {
++          const upgradedHash = await this.hashPassword(password)
++          if (upgradedHash) {
++            await user.update({ pash: upgradedHash })
++            Logger.info(`[LocalAuth] Upgraded password hash for user "${user.username}" to bcrypt cost ${BCRYPT_ROUNDS}`)
++          }
++        } catch (upgradeErr) {
++          Logger.warn(`[LocalAuth] Failed upgrading password hash for user "${user.username}": ${upgradeErr.message}`)
++        }
++      }
++
        // approve login
 -      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${requestIp.getClientIp(req)}`)
 +      Logger.info(`[LocalAuth] User "${user.username}" logged in from ip ${getRealClientIp(req)}`)
@@ -5574,7 +5791,7 @@ index 6602c18f..d86828cd 100644
  
        done(null, user)
        return
-@@ -110,7 +112,8 @@ class LocalAuthStrategy {
+@@ -110,7 +141,8 @@ class LocalAuthStrategy {
     */
    logFailedLoginAttempt(req, username, message) {
      if (!req || !username || !message) return
@@ -5584,8 +5801,17 @@ index 6602c18f..d86828cd 100644
    }
  
    /**
+@@ -120,7 +152,7 @@ class LocalAuthStrategy {
+    */
+   hashPassword(password) {
+     return new Promise((resolve) => {
+-      bcrypt.hash(password, 8, (err, hash) => {
++      bcrypt.hash(password, BCRYPT_ROUNDS, (err, hash) => {
+         if (err) {
+           resolve(null)
+         } else {
 diff --git a/server/auth/TokenManager.js b/server/auth/TokenManager.js
-index aa1da688..488f8e54 100644
+index aa1da688..cd41c21c 100644
 --- a/server/auth/TokenManager.js
 +++ b/server/auth/TokenManager.js
 @@ -4,7 +4,7 @@ const uuid = require('uuid')
@@ -5606,6 +5832,19 @@ index aa1da688..488f8e54 100644
      const userAgent = req.headers['user-agent']
      const accessToken = this.generateTempAccessToken(user)
      const refreshToken = this.generateRefreshToken(user)
+@@ -535,7 +535,11 @@ class TokenManager {
+     }
+ 
+     try {
+-      const numDeleted = await Database.sessionModel.destroy({ where: { refreshToken: refreshToken } })
++      const numDeleted = await Database.sessionModel.destroy({
++        where: {
++          [Op.or]: [{ refreshToken: refreshToken }, { lastRefreshToken: refreshToken }]
++        }
++      })
+       Logger.info(`[TokenManager] Refresh token invalidated, ${numDeleted} sessions deleted`)
+       return true
+     } catch (error) {
 diff --git a/server/controllers/LibraryController.js b/server/controllers/LibraryController.js
 index 2972d506..37e948f4 100644
 --- a/server/controllers/LibraryController.js
@@ -7868,10 +8107,10 @@ index 7138d26a..c6e6ff24 100644
     */
 diff --git a/server/managers/SecurityManager.js b/server/managers/SecurityManager.js
 new file mode 100644
-index 00000000..ccb49282
+index 00000000..0bb42d41
 --- /dev/null
 +++ b/server/managers/SecurityManager.js
-@@ -0,0 +1,1070 @@
+@@ -0,0 +1,1101 @@
 +const crypto = require('crypto')
 +const axios = require('axios')
 +const { Op } = require('sequelize')
@@ -8377,20 +8616,18 @@ index 00000000..ccb49282
 +  }
 +
 +  /**
-+   * Record a failed local login attempt, update sliding window, trigger silent ban at threshold,
-+   * and fire early warning / ban alerts to Gotify.
++   * Shared per-IP sliding-window tracker, persistent ban trigger, and early-warning Gotify alerter.
 +   *
 +   * @param {import('express').Request} req
-+   * @param {string} username
-+   * @param {string} reason
++   * @param {{ eventType: string, username?: string|null, reason: string, defaultPath?: string }} opts
 +   */
-+  async recordFailedLogin(req, username, reason) {
++  async recordAuthFailure(req, { eventType, username = null, reason, defaultPath = '/login' }) {
 +    const settings = this.getSettings()
 +    const info = this.getClientInfo(req)
 +    const ip = info.ip
 +    const ua = req?.headers?.['user-agent'] || null
-+    const path = req?.originalUrl || req?.url || '/login'
-+    const cleanUsername = typeof username === 'string' ? username.trim() : String(username || '')
++    const path = req?.originalUrl || req?.url || defaultPath
++    const cleanUsername = typeof username === 'string' ? username.trim() : username ? String(username) : ''
 +    const now = Date.now()
 +    const allowlisted = this.isAllowlisted(ip)
 +
@@ -8425,7 +8662,7 @@ index 00000000..ccb49282
 +        const expiresAt = now + banDurationMs
 +        const banRecord = {
 +          ip,
-+          reason: `Exceeded ${settings.securityMaxFailedAttempts} failed logins in ${settings.securityWindowMinutes}m`,
++          reason: `Exceeded ${settings.securityMaxFailedAttempts} failed auth attempts in ${settings.securityWindowMinutes}m`,
 +          failedAttempts: currentFailuresCount,
 +          blockedCount: 0,
 +          dirtyBlockedCount: false,
@@ -8442,9 +8679,8 @@ index 00000000..ccb49282
 +      }
 +    }
 +
-+    // Async DB logging, admin-target detection, and Gotify alerting
 +    await this.recordEvent({
-+      eventType: 'failed_login',
++      eventType,
 +      ip,
 +      username: cleanUsername || null,
 +      country: info.country,
@@ -8463,7 +8699,7 @@ index 00000000..ccb49282
 +
 +    if (shouldBan) {
 +      const ban = this.activeBans.get(ip)
-+      Logger.warn(`[SecurityManager] SILENT BAN activated for IP ${ip} (${info.country || 'unknown'}) for ${settings.securityBanDurationMinutes}m after ${currentFailuresCount} failed logins. Usernames: ${usernamesTried.join(', ')}`)
++      Logger.warn(`[SecurityManager] SILENT BAN activated for IP ${ip} (${info.country || 'unknown'}) for ${settings.securityBanDurationMinutes}m after ${currentFailuresCount} failed auth attempts. Usernames: ${usernamesTried.join(', ')}`)
 +
 +      await this.persistBan(ban)
 +      await this.recordEvent({
@@ -8525,7 +8761,7 @@ index 00000000..ccb49282
 +    if (hitWarningThreshold || hitAdminTarget) {
 +      const triggerLabel = hitAdminTarget
 +        ? `Failed login targeting admin/root account \`${cleanUsername}\` (${currentFailuresCount}/${settings.securityMaxFailedAttempts} in ${settings.securityWindowMinutes}m)`
-+        : `Reached ${currentFailuresCount}/${settings.securityMaxFailedAttempts} failed logins in ${settings.securityWindowMinutes}m`
++        : `Reached ${currentFailuresCount}/${settings.securityMaxFailedAttempts} failed auth attempts in ${settings.securityWindowMinutes}m`
 +
 +      await this.sendGotifyAlert({
 +        title: `ABS Security Warning: ${ip}${hitAdminTarget ? ' (Admin Target)' : ''}`,
@@ -8544,6 +8780,40 @@ index 00000000..ccb49282
 +          .join('\n')
 +      })
 +    }
++  }
++
++  /**
++   * Record a failed local login attempt, update sliding window, trigger silent ban at threshold,
++   * and fire early warning / ban alerts to Gotify.
++   *
++   * @param {import('express').Request} req
++   * @param {string} username
++   * @param {string} reason
++   */
++  async recordFailedLogin(req, username, reason) {
++    return this.recordAuthFailure(req, {
++      eventType: 'failed_login',
++      username,
++      reason,
++      defaultPath: '/login'
++    })
++  }
++
++  /**
++   * Record an invalid/forged refresh token attempt against POST /auth/refresh.
++   * Ignores normal expired refresh tokens so sleeping clients are never penalized.
++   *
++   * @param {import('express').Request} req
++   * @param {string} errorReason
++   */
++  async recordFailedRefresh(req, errorReason) {
++    if (!errorReason || errorReason === 'Refresh token expired') return
++    return this.recordAuthFailure(req, {
++      eventType: 'failed_refresh',
++      username: null,
++      reason: errorReason,
++      defaultPath: '/auth/refresh'
++    })
 +  }
 +
 +  /**
@@ -14425,6 +14695,212 @@ index 1e235b02..17a35af2 100644
        allOldSeries.push(oldSeries)
      }
  
+diff --git a/test/server/SocketAuthority.test.js b/test/server/SocketAuthority.test.js
+new file mode 100644
+index 00000000..31a82de1
+--- /dev/null
++++ b/test/server/SocketAuthority.test.js
+@@ -0,0 +1,91 @@
++const { expect } = require('chai')
++const sinon = require('sinon')
++
++const Logger = require('../../../server/Logger')
++const SocketAuthority = require('../../../server/SocketAuthority')
++
++describe('SocketAuthority security hardening', () => {
++  let prevAllowCors
++  let prevIsDev
++  let prevServerSettings
++
++  beforeEach(() => {
++    prevAllowCors = global.AllowCors
++    prevIsDev = Logger.isDev
++    prevServerSettings = global.ServerSettings
++    global.AllowCors = false
++    Logger.isDev = false
++    global.ServerSettings = { allowedOrigins: ['https://custom.example.com'] }
++    sinon.stub(Logger, 'info')
++    sinon.stub(Logger, 'warn')
++    sinon.stub(Logger, 'error')
++  })
++
++  afterEach(() => {
++    global.AllowCors = prevAllowCors
++    Logger.isDev = prevIsDev
++    global.ServerSettings = prevServerSettings
++    SocketAuthority.clients = {}
++    sinon.restore()
++  })
++
++  describe('isSocketOriginAllowed', () => {
++    it('allows native mobile clients without an Origin header', () => {
++      expect(SocketAuthority.isSocketOriginAllowed({ headers: { host: 'audiobookshelf.nexly.au' } })).to.equal(true)
++    })
++
++    it('allows same-origin browser connections matching host or x-forwarded-host', () => {
++      expect(
++        SocketAuthority.isSocketOriginAllowed({
++          headers: {
++            origin: 'https://audiobookshelf.nexly.au',
++            'x-forwarded-host': 'audiobookshelf.nexly.au',
++            host: '192.168.61.100:13381'
++          }
++        })
++      ).to.equal(true)
++
++      expect(
++        SocketAuthority.isSocketOriginAllowed({
++          headers: {
++            origin: 'http://192.168.61.100:13381',
++            host: '192.168.61.100:13381'
++          }
++        })
++      ).to.equal(true)
++    })
++
++    it('allows capacitor/localhost and configured allowedOrigins while rejecting foreign origins', () => {
++      expect(
++        SocketAuthority.isSocketOriginAllowed({
++          headers: { origin: 'capacitor://localhost', host: 'audiobookshelf.nexly.au' }
++        })
++      ).to.equal(true)
++      expect(
++        SocketAuthority.isSocketOriginAllowed({
++          headers: { origin: 'https://custom.example.com', host: 'audiobookshelf.nexly.au' }
++        })
++      ).to.equal(true)
++      expect(
++        SocketAuthority.isSocketOriginAllowed({
++          headers: { origin: 'https://evil.example', host: 'audiobookshelf.nexly.au' }
++        })
++      ).to.equal(false)
++    })
++  })
++
++  describe('handleCoverSearch permissions', () => {
++    it('rejects regular users without canUpdate or admin privileges', async () => {
++      const emit = sinon.spy()
++      SocketAuthority.clients['sock-1'] = {
++        id: 'sock-1',
++        socket: { id: 'sock-1', emit },
++        user: { username: 'listener', canUpdate: false, isAdminOrUp: false }
++      }
++
++      await SocketAuthority.handleCoverSearch({ id: 'sock-1', emit }, { requestId: 'req-1', title: 'Dune' })
++
++      expect(emit.calledOnceWith('cover_search_error', { requestId: 'req-1', error: 'Forbidden' })).to.equal(true)
++    })
++  })
++})
+diff --git a/test/server/auth/LocalAuthStrategy.test.js b/test/server/auth/LocalAuthStrategy.test.js
+new file mode 100644
+index 00000000..c93dc8ae
+--- /dev/null
++++ b/test/server/auth/LocalAuthStrategy.test.js
+@@ -0,0 +1,78 @@
++const { expect } = require('chai')
++const sinon = require('sinon')
++
++const bcrypt = require('../../../server/libs/bcryptjs')
++const Database = require('../../../server/Database')
++const Logger = require('../../../server/Logger')
++
++function loadLocalAuthStrategy() {
++  delete require.cache[require.resolve('../../../server/auth/LocalAuthStrategy')]
++  return require('../../../server/auth/LocalAuthStrategy')
++}
++
++describe('LocalAuthStrategy', () => {
++  let strategy
++
++  beforeEach(() => {
++    const LocalAuthStrategy = loadLocalAuthStrategy()
++    strategy = new LocalAuthStrategy()
++    sinon.stub(Logger, 'info')
++    sinon.stub(Logger, 'warn')
++    sinon.stub(Logger, 'error')
++  })
++
++  afterEach(() => {
++    sinon.restore()
++  })
++
++  it('hashes new passwords with bcrypt cost 12', async () => {
++    const hash = await strategy.hashPassword('MySecretPass123!')
++    expect(hash).to.be.a('string')
++    expect(hash.startsWith('$2a$12$') || hash.startsWith('$2b$12$')).to.equal(true)
++  })
++
++  it('transparently upgrades legacy $2a$08$ hashes to cost 12 on successful login', async () => {
++    const legacyHash = await new Promise((resolve) => {
++      bcrypt.hash('CorrectHorseBattery', 8, (err, h) => resolve(h))
++    })
++    expect(legacyHash.startsWith('$2a$08$')).to.equal(true)
++
++    const userRecord = {
++      id: 'u-1',
++      username: 'alice',
++      type: 'user',
++      isActive: true,
++      pash: legacyHash,
++      update: sinon.stub().resolves()
++    }
++
++    sinon.stub(Database, 'userModel').get(() => ({
++      getUserByUsername: sinon.stub().resolves(userRecord)
++    }))
++
++    const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {} }
++    const done = sinon.spy()
++
++    await strategy.verifyCredentials(req, 'alice', 'CorrectHorseBattery', done)
++
++    expect(done.calledOnceWith(null, userRecord)).to.equal(true)
++    expect(userRecord.update.calledOnce).to.equal(true)
++    const updatedPash = userRecord.update.firstCall.args[0].pash
++    expect(updatedPash.startsWith('$2a$12$') || updatedPash.startsWith('$2b$12$')).to.equal(true)
++  })
++
++  it('runs a dummy bcrypt.compare on missing users to prevent username timing enumeration', async () => {
++    sinon.stub(Database, 'userModel').get(() => ({
++      getUserByUsername: sinon.stub().resolves(null)
++    }))
++    const compareSpy = sinon.spy(bcrypt, 'compare')
++
++    const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {} }
++    const done = sinon.spy()
++
++    await strategy.verifyCredentials(req, 'nonexistent', 'guess123', done)
++
++    expect(compareSpy.calledOnce).to.equal(true)
++    expect(done.calledOnceWith(null, null)).to.equal(true)
++  })
++})
+diff --git a/test/server/auth/TokenManager.test.js b/test/server/auth/TokenManager.test.js
+index b974a450..daa55937 100644
+--- a/test/server/auth/TokenManager.test.js
++++ b/test/server/auth/TokenManager.test.js
+@@ -134,4 +134,20 @@ describe('TokenManager', () => {
+       expect(result).to.equal(null)
+     })
+   })
++
++  describe('invalidateRefreshToken', () => {
++    it('clears sessions matching either refreshToken or lastRefreshToken', async () => {
++      const sessionDestroy = sinon.stub().resolves(1)
++      sinon.stub(Database, 'sessionModel').get(() => ({
++        destroy: sessionDestroy
++      }))
++
++      const ok = await tokenManager.invalidateRefreshToken('old-grace-token')
++
++      expect(ok).to.equal(true)
++      expect(sessionDestroy.calledOnce).to.equal(true)
++      const whereClause = sessionDestroy.firstCall.args[0].where
++      expect(whereClause[Op.or]).to.deep.equal([{ refreshToken: 'old-grace-token' }, { lastRefreshToken: 'old-grace-token' }])
++    })
++  })
+ })
 diff --git a/test/server/controllers/LibrarySearch.test.js b/test/server/controllers/LibrarySearch.test.js
 new file mode 100644
 index 00000000..e5ccdf1f
@@ -15131,10 +15607,10 @@ index 00000000..812ee6ca
 +})
 diff --git a/test/server/managers/SecurityManager.test.js b/test/server/managers/SecurityManager.test.js
 new file mode 100644
-index 00000000..91ee4546
+index 00000000..f6067060
 --- /dev/null
 +++ b/test/server/managers/SecurityManager.test.js
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,382 @@
 +const os = require('os')
 +const { expect } = require('chai')
 +const express = require('express')
@@ -15499,6 +15975,22 @@ index 00000000..91ee4546
 +    const unbanned = await securityManager.unbanIp(ip, 'Cobolt78')
 +    expect(unbanned).to.equal(true)
 +    expect(securityManager.getActiveBan(ip)).to.equal(null)
++  })
++
++  it('tracks invalid refresh token attempts toward silent ban while ignoring normal expired tokens', async () => {
++    const ip = '203.0.113.150'
++
++    // Normal expired tokens should never accumulate toward a ban
++    for (let i = 0; i < 10; i++) {
++      await securityManager.recordFailedRefresh(cfReq(ip, { path: '/auth/refresh' }), 'Refresh token expired')
++    }
++    expect(securityManager.getActiveBan(ip)).to.equal(null)
++
++    // 6 malformed/invalid refresh token attempts trigger a ban
++    for (let i = 0; i < 6; i++) {
++      await securityManager.recordFailedRefresh(cfReq(ip, { path: '/auth/refresh' }), 'Invalid refresh token')
++    }
++    expect(securityManager.getActiveBan(ip)).to.exist
 +  })
 +})
 diff --git a/test/server/managers/SeriesProviderManager.test.js b/test/server/managers/SeriesProviderManager.test.js

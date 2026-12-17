@@ -363,4 +363,20 @@ describe('SecurityManager', () => {
     expect(unbanned).to.equal(true)
     expect(securityManager.getActiveBan(ip)).to.equal(null)
   })
+
+  it('tracks invalid refresh token attempts toward silent ban while ignoring normal expired tokens', async () => {
+    const ip = '203.0.113.150'
+
+    // Normal expired tokens should never accumulate toward a ban
+    for (let i = 0; i < 10; i++) {
+      await securityManager.recordFailedRefresh(cfReq(ip, { path: '/auth/refresh' }), 'Refresh token expired')
+    }
+    expect(securityManager.getActiveBan(ip)).to.equal(null)
+
+    // 6 malformed/invalid refresh token attempts trigger a ban
+    for (let i = 0; i < 6; i++) {
+      await securityManager.recordFailedRefresh(cfReq(ip, { path: '/auth/refresh' }), 'Invalid refresh token')
+    }
+    expect(securityManager.getActiveBan(ip)).to.exist
+  })
 })

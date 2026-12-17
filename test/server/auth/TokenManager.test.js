@@ -134,4 +134,20 @@ describe('TokenManager', () => {
       expect(result).to.equal(null)
     })
   })
+
+  describe('invalidateRefreshToken', () => {
+    it('clears sessions matching either refreshToken or lastRefreshToken', async () => {
+      const sessionDestroy = sinon.stub().resolves(1)
+      sinon.stub(Database, 'sessionModel').get(() => ({
+        destroy: sessionDestroy
+      }))
+
+      const ok = await tokenManager.invalidateRefreshToken('old-grace-token')
+
+      expect(ok).to.equal(true)
+      expect(sessionDestroy.calledOnce).to.equal(true)
+      const whereClause = sessionDestroy.firstCall.args[0].where
+      expect(whereClause[Op.or]).to.deep.equal([{ refreshToken: 'old-grace-token' }, { lastRefreshToken: 'old-grace-token' }])
+    })
+  })
 })

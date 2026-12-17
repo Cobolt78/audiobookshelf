@@ -363,6 +363,7 @@ class Auth {
 
       const refreshResponse = await this.tokenManager.handleRefreshToken(refreshToken, req, res)
       if (refreshResponse.error) {
+        global.Server?.securityManager?.recordFailedRefresh(req, refreshResponse.error)?.catch?.(() => {})
         return res.status(401).json({ error: refreshResponse.error })
       }
 

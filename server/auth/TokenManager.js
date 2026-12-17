@@ -535,7 +535,11 @@ class TokenManager {
     }
 
     try {
-      const numDeleted = await Database.sessionModel.destroy({ where: { refreshToken: refreshToken } })
+      const numDeleted = await Database.sessionModel.destroy({
+        where: {
+          [Op.or]: [{ refreshToken: refreshToken }, { lastRefreshToken: refreshToken }]
+        }
+      })
       Logger.info(`[TokenManager] Refresh token invalidated, ${numDeleted} sessions deleted`)
       return true
     } catch (error) {

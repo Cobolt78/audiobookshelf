@@ -276,9 +276,14 @@ class Server {
     app.use(this.bandwidthManager.middleware.bind(this.bandwidthManager))
 
     app.use((req, res, next) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+      res.setHeader('X-Permitted-Cross-Domain-Policies', 'none')
+
       if (!global.ServerSettings.allowIframe) {
         // Prevent clickjacking by disallowing iframes
         res.setHeader('Content-Security-Policy', "frame-ancestors 'self'")
+        res.setHeader('X-Frame-Options', 'SAMEORIGIN')
       }
 
       // Security: Prevent referrer leakage to protect against token exposure
@@ -321,6 +326,8 @@ class Server {
         resave: false,
         saveUninitialized: false,
         cookie: {
+          httpOnly: true,
+          sameSite: 'lax',
           // also send the cookie if were are not on https (not every use has https)
           secure: false
         },

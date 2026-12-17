@@ -457,12 +457,12 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `client/strings/en-us.json` | English string localizations for scan actions, selective match, series badges, and tooltips |
 | `server/scanner/Scanner.js` | Quick match item update path, selective field matching, ASIN/ISBN skip override, and reconciliation hook |
 | `test/server/scanner/SelectiveMatch.test.js` | Automated unit tests for selective field matching, strict ignore, and ASIN/ISBN skip override |
-| `server/Auth.js` | Pre-limiter silent ban guard middleware on `/login` and `/auth/refresh` |
+| `server/Auth.js` | Pre-limiter silent ban guard middleware on `/login` and `/auth/refresh` plus failed refresh token tracking |
 | `server/Database.js` | Registered Bandwidth, SeriesProviderEntry, SecurityBan, and SecurityEvent models, schema sync, and idempotent column verification |
-| `server/Server.js` | Global real-IP context middleware, `/api` silent ban guard, bandwidth middleware, and shutdown flush |
-| `server/SocketAuthority.js` | Socket.IO `auth` silent ban check for banned real client IPs |
-| `server/auth/LocalAuthStrategy.js` | Spoof-proof real IP logging and SecurityManager failed/successful login hooks |
-| `server/auth/TokenManager.js` | Spoof-proof real client IP recording for created sessions |
+| `server/Server.js` | Global real-IP context middleware, `/api` silent ban guard, HTTP security headers, hardened session cookie, bandwidth middleware, and shutdown flush |
+| `server/SocketAuthority.js` | Socket.IO `auth` silent ban check, same-origin/mobile CORS & `allowRequest` validation, 15s unauth socket timeout, and `canUpdate` check on cover search |
+| `server/auth/LocalAuthStrategy.js` | Spoof-proof real IP logging, bcrypt cost 12 with transparent hash upgrade-on-login, dummy compare on missing/inactive users, and SecurityManager hooks |
+| `server/auth/TokenManager.js` | Spoof-proof real client IP recording for created sessions and logout cleanup of `lastRefreshToken` grace tokens |
 | `server/controllers/LibraryController.js` | Series provider scan/cancel/status/missing/upcoming endpoints, uncapped category search, and tag access filtering |
 | `server/controllers/LibraryItemController.js` | Media updates and batch updates with real-time series provider reconciliation hook |
 | `server/controllers/SecurityController.js` | Admin-only REST controller for security overview, settings, manual ban/unban, event clearing, and Gotify test alerts |
@@ -503,6 +503,9 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 | `server/utils/queries/seriesFilters.js` | Series completion filters (Has Missing, Complete, Has Upcoming) and sorting |
 | `test/server/controllers/LibrarySearch.test.js` | Automated unit tests for LibraryController.search limit=0 and category filtering |
 | `test/server/controllers/SeriesProviderEndpoints.test.js` | Automated unit tests for series provider endpoints and completion filters |
+| `test/server/SocketAuthority.test.js` | Automated unit tests for Socket.IO origin validation and cover search permissions |
+| `test/server/auth/LocalAuthStrategy.test.js` | Automated unit tests for bcrypt cost 12 hashing, transparent `$2a$08$` upgrade, and dummy compare timing protection |
+| `test/server/auth/TokenManager.test.js` | Automated unit tests for JWT validation, session rotation, and logout cleanup of `lastRefreshToken` |
 | `test/server/managers/BandwidthManager.test.js` | Automated unit test suite verifying bandwidth user breakdown date and trafficType filtering |
 | `test/server/managers/SecurityManager.test.js` | Automated unit tests for sliding-window brute-force detection, silent bans, persistence, allowlist, and Gotify alerts |
 | `test/server/managers/SeriesProviderManager.test.js` | Automated unit tests for SeriesProviderManager scan, iTunes fallback, and real-time reconciliation |
@@ -577,3 +580,35 @@ Adds bulk management actions directly to the Series page 3-dots menu (`Quick Mat
 * `client/pages/config.vue`
 * `test/server/utils/clientIp.test.js`
 * `test/server/managers/SecurityManager.test.js`
+
+---
+
+## 18. Server, Cookie, Socket.IO & Authentication Hardening (Phase 2)
+
+### Summary
+1. **HTTP Security Headers & Session Cookie Hardening (`server/Server.js`)**:
+   - Added `X-Content-Type-Options: nosniff`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`, `X-Permitted-Cross-Domain-Policies: none`, and `X-Frame-Options: SAMEORIGIN` (paired with `Content-Security-Policy: frame-ancestors 'self'` when `allowIframe` is disabled).
+   - Hardened `express-session` cookies with `httpOnly: true` and `sameSite: 'lax'`.
+2. **Bcrypt Cost 12, Silent Hash Upgrade & Timing-Safe Login (`server/auth/LocalAuthStrategy.js`)**:
+   - Raised `BCRYPT_ROUNDS` from `8` to `12` for all newly hashed passwords.
+   - Added transparent re-hashing on successful login whenever a stored `$2a$08$` hash is encountered, upgrading user hashes seamlessly without password resets.
+   - Added a constant-time dummy `bcrypt.compare` against a valid cost-12 hash for missing, inactive, or passwordless non-root accounts to eliminate username enumeration via response timing.
+3. **Socket.IO Hardening (`server/SocketAuthority.js`)**:
+   - Replaced wildcard `cors: { origin: '*' }` with `isSocketOriginAllowed(req)` (`cors` + `allowRequest`), permitting native mobile apps without an `Origin` header, same-origin web hosts (`host` / `x-forwarded-host`), `capacitor://localhost`, `http/https://localhost`, and `ServerSettings.allowedOrigins`.
+   - Added a 15-second timeout disconnecting unauthenticated sockets that fail to complete `auth`.
+   - Restricted `handleCoverSearch` to users with `canUpdate` or `isAdminOrUp` privileges.
+4. **Logout Token Cleanup & Refresh Brute-Force Protection (`server/auth/TokenManager.js`, `server/Auth.js`, `server/managers/SecurityManager.js`)**:
+   - Updated `TokenManager.invalidateRefreshToken` to delete sessions matching either `refreshToken` or `lastRefreshToken` so rotated grace tokens cannot be replayed after logout.
+   - Added `SecurityManager.recordFailedRefresh` (sharing `recordAuthFailure` sliding-window tracking with `recordFailedLogin`) to rate-limit/ban repeated malformed refresh token attempts on `POST /auth/refresh` while ignoring normal expired-session tokens.
+
+### Modified / New Files:
+* `server/Server.js`
+* `server/auth/LocalAuthStrategy.js`
+* `server/SocketAuthority.js`
+* `server/auth/TokenManager.js`
+* `server/Auth.js`
+* `server/managers/SecurityManager.js`
+* `test/server/auth/LocalAuthStrategy.test.js`
+* `test/server/auth/TokenManager.test.js`
+* `test/server/managers/SecurityManager.test.js`
+* `test/server/SocketAuthority.test.js`

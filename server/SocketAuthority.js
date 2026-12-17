@@ -151,13 +151,52 @@ class SocketAuthority {
     this.socketIoServers = []
   }
 
+  /**
+   * Validate whether a Socket.IO HTTP handshake origin is allowed.
+   * Native mobile apps send no Origin header and are allowed.
+   * @param {import('http').IncomingMessage} req
+   * @returns {boolean}
+   */
+  isSocketOriginAllowed(req) {
+    if (global.AllowCors || Logger.isDev) return true
+
+    const origin = req?.headers?.origin
+    if (!origin) return true
+
+    const configuredOrigins = Array.isArray(global.ServerSettings?.allowedOrigins) ? global.ServerSettings.allowedOrigins : []
+    const explicitlyAllowed = ['capacitor://localhost', 'http://localhost', 'https://localhost', ...configuredOrigins]
+    if (explicitlyAllowed.includes(origin)) return true
+
+    try {
+      const originHost = new URL(origin).host.toLowerCase()
+      const rawHostHeader = req.headers['x-forwarded-host'] || req.headers.host || ''
+      const requestHost = String(rawHostHeader).split(',')[0].trim().toLowerCase()
+      if (requestHost && originHost === requestHost) {
+        return true
+      }
+    } catch {
+      return false
+    }
+
+    return false
+  }
+
   initialize(Server) {
     this.Server = Server
 
     const socketIoOptions = {
-      cors: {
-        origin: '*',
-        methods: ['GET', 'POST']
+      cors: (req, callback) => {
+        callback(null, {
+          origin: this.isSocketOriginAllowed(req),
+          methods: ['GET', 'POST']
+        })
+      },
+      allowRequest: (req, callback) => {
+        if (!this.isSocketOriginAllowed(req)) {
+          Logger.warn(`[SocketAuthority] Blocked socket request from disallowed origin "${req.headers?.origin}"`)
+          return callback('Origin not allowed', false)
+        }
+        callback(null, true)
       }
     }
 
@@ -175,10 +214,20 @@ class SocketAuthority {
 
     this.socketIoServers.forEach((io) => {
       io.on('connection', (socket) => {
+        const authTimeout = setTimeout(() => {
+          const current = this.clients[socket.id]
+          if (current && !current.user) {
+            Logger.warn(`[SocketAuthority] Disconnecting unauthenticated socket ${socket.id} after auth timeout`)
+            socket.disconnect(true)
+          }
+        }, 15000)
+        if (authTimeout.unref) authTimeout.unref()
+
         this.clients[socket.id] = {
           id: socket.id,
           socket,
-          connected_at: Date.now()
+          connected_at: Date.now(),
+          authTimeout
         }
         socket.sheepClient = this.clients[socket.id]
 
@@ -218,6 +267,10 @@ class SocketAuthority {
           Logger.removeSocketListener(socket.id)
 
           const _client = this.clients[socket.id]
+          if (_client?.authTimeout) {
+            clearTimeout(_client.authTimeout)
+            _client.authTimeout = null
+          }
           if (!_client) {
             Logger.warn(`[SocketAuthority] Socket ${socket.id} disconnect, no client (Reason: ${reason})`)
           } else if (!_client.user) {
@@ -353,6 +406,10 @@ class SocketAuthority {
     }
 
     client.user = user
+    if (client.authTimeout) {
+      clearTimeout(client.authTimeout)
+      client.authTimeout = null
+    }
     this.adminEmitter('user_online', client.user.toJSONForPublic(this.Server.playbackSessionManager.sessions))
 
     // Update user lastSeen without firing sequelize bulk update hooks
@@ -390,6 +447,14 @@ class SocketAuthority {
       socket.emit('cover_search_error', {
         requestId: payload.requestId,
         error: 'Unauthorized'
+      })
+      return
+    }
+    if (!client.user.canUpdate && !client.user.isAdminOrUp) {
+      Logger.warn(`[SocketAuthority] User "${client.user.username}" attempted cover search without update permission`)
+      socket.emit('cover_search_error', {
+        requestId: payload.requestId,
+        error: 'Forbidden'
       })
       return
     }

@@ -503,20 +503,18 @@ class SecurityManager {
   }
 
   /**
-   * Record a failed local login attempt, update sliding window, trigger silent ban at threshold,
-   * and fire early warning / ban alerts to Gotify.
+   * Shared per-IP sliding-window tracker, persistent ban trigger, and early-warning Gotify alerter.
    *
    * @param {import('express').Request} req
-   * @param {string} username
-   * @param {string} reason
+   * @param {{ eventType: string, username?: string|null, reason: string, defaultPath?: string }} opts
    */
-  async recordFailedLogin(req, username, reason) {
+  async recordAuthFailure(req, { eventType, username = null, reason, defaultPath = '/login' }) {
     const settings = this.getSettings()
     const info = this.getClientInfo(req)
     const ip = info.ip
     const ua = req?.headers?.['user-agent'] || null
-    const path = req?.originalUrl || req?.url || '/login'
-    const cleanUsername = typeof username === 'string' ? username.trim() : String(username || '')
+    const path = req?.originalUrl || req?.url || defaultPath
+    const cleanUsername = typeof username === 'string' ? username.trim() : username ? String(username) : ''
     const now = Date.now()
     const allowlisted = this.isAllowlisted(ip)
 
@@ -551,7 +549,7 @@ class SecurityManager {
         const expiresAt = now + banDurationMs
         const banRecord = {
           ip,
-          reason: `Exceeded ${settings.securityMaxFailedAttempts} failed logins in ${settings.securityWindowMinutes}m`,
+          reason: `Exceeded ${settings.securityMaxFailedAttempts} failed auth attempts in ${settings.securityWindowMinutes}m`,
           failedAttempts: currentFailuresCount,
           blockedCount: 0,
           dirtyBlockedCount: false,
@@ -568,9 +566,8 @@ class SecurityManager {
       }
     }
 
-    // Async DB logging, admin-target detection, and Gotify alerting
     await this.recordEvent({
-      eventType: 'failed_login',
+      eventType,
       ip,
       username: cleanUsername || null,
       country: info.country,
@@ -589,7 +586,7 @@ class SecurityManager {
 
     if (shouldBan) {
       const ban = this.activeBans.get(ip)
-      Logger.warn(`[SecurityManager] SILENT BAN activated for IP ${ip} (${info.country || 'unknown'}) for ${settings.securityBanDurationMinutes}m after ${currentFailuresCount} failed logins. Usernames: ${usernamesTried.join(', ')}`)
+      Logger.warn(`[SecurityManager] SILENT BAN activated for IP ${ip} (${info.country || 'unknown'}) for ${settings.securityBanDurationMinutes}m after ${currentFailuresCount} failed auth attempts. Usernames: ${usernamesTried.join(', ')}`)
 
       await this.persistBan(ban)
       await this.recordEvent({
@@ -651,7 +648,7 @@ class SecurityManager {
     if (hitWarningThreshold || hitAdminTarget) {
       const triggerLabel = hitAdminTarget
         ? `Failed login targeting admin/root account \`${cleanUsername}\` (${currentFailuresCount}/${settings.securityMaxFailedAttempts} in ${settings.securityWindowMinutes}m)`
-        : `Reached ${currentFailuresCount}/${settings.securityMaxFailedAttempts} failed logins in ${settings.securityWindowMinutes}m`
+        : `Reached ${currentFailuresCount}/${settings.securityMaxFailedAttempts} failed auth attempts in ${settings.securityWindowMinutes}m`
 
       await this.sendGotifyAlert({
         title: `ABS Security Warning: ${ip}${hitAdminTarget ? ' (Admin Target)' : ''}`,
@@ -670,6 +667,40 @@ class SecurityManager {
           .join('\n')
       })
     }
+  }
+
+  /**
+   * Record a failed local login attempt, update sliding window, trigger silent ban at threshold,
+   * and fire early warning / ban alerts to Gotify.
+   *
+   * @param {import('express').Request} req
+   * @param {string} username
+   * @param {string} reason
+   */
+  async recordFailedLogin(req, username, reason) {
+    return this.recordAuthFailure(req, {
+      eventType: 'failed_login',
+      username,
+      reason,
+      defaultPath: '/login'
+    })
+  }
+
+  /**
+   * Record an invalid/forged refresh token attempt against POST /auth/refresh.
+   * Ignores normal expired refresh tokens so sleeping clients are never penalized.
+   *
+   * @param {import('express').Request} req
+   * @param {string} errorReason
+   */
+  async recordFailedRefresh(req, errorReason) {
+    if (!errorReason || errorReason === 'Refresh token expired') return
+    return this.recordAuthFailure(req, {
+      eventType: 'failed_refresh',
+      username: null,
+      reason: errorReason,
+      defaultPath: '/auth/refresh'
+    })
   }
 
   /**
